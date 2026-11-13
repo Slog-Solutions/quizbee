@@ -1,0 +1,51 @@
+import mongoose from 'mongoose';
+
+const ParticipantStateSchema = new mongoose.Schema({
+  id: { type: String, required: true },
+  name: { type: String, required: true },
+  avatar: { type: String, default: '🚀' },
+  email: { type: String },
+  joinedAt: { type: String },
+  score: { type: Number, default: 0 },
+  streak: { type: Number, default: 0 },
+  accuracyPercent: { type: Number, default: 0 },
+  currentQuestionIndex: { type: Number, default: 0 },
+  answers: { type: mongoose.Schema.Types.Mixed, default: {} },
+  isFinished: { type: Boolean, default: false },
+  ready: { type: Boolean, default: true },
+});
+
+const SessionSchema = new mongoose.Schema(
+  {
+    id: { type: String, required: true, unique: true },
+    joinCode: { type: String, required: true, unique: true },
+    resourceId: { type: String, required: true },
+    resourceTitle: { type: String, required: true },
+    resourceType: { type: String, default: 'quiz' },
+    hostId: { type: String, required: true },
+    hostName: { type: String, required: true },
+    mode: {
+      type: String,
+      enum: ['live_participant', 'live_instructor', 'async_assignment', 'team_challenge'],
+      default: 'live_instructor',
+    },
+    status: { type: String, enum: ['waiting', 'in_progress', 'completed'], default: 'waiting' },
+    currentQuestionIndex: { type: Number, default: 0 },
+    showQuestionAnswers: { type: Boolean, default: false },
+    showLeaderboard: { type: Boolean, default: false },
+    settings: {
+      shuffleQuestions: { type: Boolean, default: false },
+      shuffleOptions: { type: Boolean, default: true },
+      showMemesAndSounds: { type: Boolean, default: true },
+      timerMultiplier: { type: Number, default: 1 },
+      passPercentRequired: { type: Number, default: 80 },
+      deadline: { type: String },
+    },
+    participants: { type: mongoose.Schema.Types.Mixed, default: {} },
+    startedAt: { type: String },
+    endedAt: { type: String },
+  },
+  { timestamps: true }
+);
+
+export const Session = mongoose.models.Session || mongoose.model('Session', SessionSchema);
