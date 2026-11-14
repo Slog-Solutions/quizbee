@@ -3,6 +3,7 @@ import { Session } from '../models/Session.js';
 import { Report } from '../models/Report.js';
 import { SEED_SESSIONS, SEED_RESOURCES } from '../data/seedData.js';
 import { getDbStatus } from '../config/db.js';
+import { authenticateToken, requireRoles } from '../middleware/auth.js';
 
 const router = express.Router();
 let inMemorySessions = { ...SEED_SESSIONS };
@@ -29,8 +30,8 @@ router.get('/:code', (req, res) => {
   return res.json(session);
 });
 
-// POST /api/sessions (Create session)
-router.post('/', async (req, res) => {
+// POST /api/sessions (Create session - RBAC: Admin & Trainer only)
+router.post('/', authenticateToken, requireRoles('admin', 'trainer'), async (req, res) => {
   const { resourceId, mode, settings, hostId, hostName, resourceTitle } = req.body;
   const joinCode = generateJoinCode();
 
@@ -174,3 +175,4 @@ router.post('/:code/end', (req, res) => {
 });
 
 export default router;
+

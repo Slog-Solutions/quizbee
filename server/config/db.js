@@ -23,3 +23,4 @@ export const connectDB = async () => {
 };
 
 export const getDbStatus = () => isConnected;
+

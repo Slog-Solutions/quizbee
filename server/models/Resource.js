@@ -60,3 +60,4 @@ const ResourceSchema = new mongoose.Schema(
 );
 
 export const Resource = mongoose.models.Resource || mongoose.model('Resource', ResourceSchema);
+

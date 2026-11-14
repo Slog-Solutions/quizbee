@@ -23,3 +23,4 @@ const GroupSchema = new mongoose.Schema(
 );
 
 export const Group = mongoose.models.Group || mongoose.model('Group', GroupSchema);
+

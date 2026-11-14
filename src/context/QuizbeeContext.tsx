@@ -14,6 +14,7 @@ import {
 import {
   CURRENT_DEMO_USER,
   DEMO_USERS,
+  DEMO_ACCOUNTS,
   INITIAL_RESOURCES,
   INITIAL_COURSES,
   INITIAL_GROUPS,
@@ -31,8 +32,15 @@ export interface ToastMessage {
 
 interface QuizbeeContextType {
   currentUser: User;
+  token: string | null;
+  isAuthenticated: boolean;
+  login: (loginId: string, password: string) => Promise<{ success: boolean; error?: string; rolePortal?: string }>;
+  logout: () => void;
   switchRole: (role: UserRole) => void;
   updateCurrentUser: (userData: Partial<User>) => void;
+  allUsers: User[];
+  updateUserRole: (userId: string, newRole: UserRole) => void;
+  hasRole: (allowed: UserRole[]) => boolean;
 
   resources: Resource[];
   getResource: (id: string) => Resource | undefined;
@@ -80,11 +88,22 @@ const QuizbeeContext = createContext<QuizbeeContextType | undefined>(undefined);
 const STORAGE_KEY_PREFIX = 'quizbee_v1_';
 
 export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // 1. User State
+  // 1. Auth & User State
+  const [token, setToken] = useState<string | null>(() => {
+    return localStorage.getItem(`${STORAGE_KEY_PREFIX}token`) || 'demo_token_admin';
+  });
+
   const [currentUser, setCurrentUser] = useState<User>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}user`);
     return saved ? JSON.parse(saved) : CURRENT_DEMO_USER;
   });
+
+  const [allUsers, setAllUsers] = useState<User[]>(() => {
+    const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}all_users`);
+    return saved ? JSON.parse(saved) : Object.values(DEMO_USERS);
+  });
+
+  const isAuthenticated = !!token && !!currentUser;
 
   // 2. Resources State
   const [resources, setResources] = useState<Resource[]>(() => {
@@ -177,6 +196,18 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
     localStorage.setItem(`${STORAGE_KEY_PREFIX}reports`, JSON.stringify(reports));
   }, [reports]);
 
+  useEffect(() => {
+    if (token) {
+      localStorage.setItem(`${STORAGE_KEY_PREFIX}token`, token);
+    } else {
+      localStorage.removeItem(`${STORAGE_KEY_PREFIX}token`);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}all_users`, JSON.stringify(allUsers));
+  }, [allUsers]);
+
   // Toast Helpers
   const addToast = (toast: Omit<ToastMessage, 'id'>) => {
     const id = 'toast_' + Math.random().toString(36).substring(2, 9);
@@ -190,14 +221,109 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
+  // Auth & RBAC Actions
+  const login = async (
+    loginId: string,
+    password: string
+  ): Promise<{ success: boolean; error?: string; rolePortal?: string }> => {
+    const idClean = loginId.trim().toLowerCase();
+    const pwClean = password.trim();
+
+    try {
+      const res = await fetch('http://localhost:5000/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: idClean, password: pwClean }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setToken(data.token);
+        setCurrentUser(data.user);
+        addToast({
+          type: 'success',
+          title: `Welcome back, ${data.user.name}`,
+          message: `Authenticated as [${data.user.role.toUpperCase()}] via RBAC.`,
+        });
+        return { success: true, rolePortal: data.rolePortal };
+      }
+    } catch {
+      // Backend offline fallback handled below
+    }
+
+    // Client-side verification fallback using pre-seeded accounts
+    const match = DEMO_ACCOUNTS.find(
+      (acc) =>
+        (acc.email.toLowerCase() === idClean ||
+          acc.loginId.toLowerCase() === idClean ||
+          (acc.alternateEmail && acc.alternateEmail.toLowerCase() === idClean)) &&
+        acc.password === pwClean
+    );
+
+    if (match) {
+      const userObj = DEMO_USERS[match.role];
+      const mockToken = `jwt_mock_${match.role}_${Date.now()}`;
+      setToken(mockToken);
+      setCurrentUser(userObj);
+      addToast({
+        type: 'success',
+        title: `Welcome, ${userObj.name}`,
+        message: `Authenticated as [${userObj.role.toUpperCase()}] via RBAC.`,
+      });
+      return { success: true, rolePortal: match.portalPath };
+    }
+
+    return {
+      success: false,
+      error: 'Invalid Login ID or Password. Please verify your corporate credentials.',
+    };
+  };
+
+  const logout = () => {
+    setToken(null);
+    localStorage.removeItem(`${STORAGE_KEY_PREFIX}token`);
+    addToast({
+      type: 'info',
+      title: 'Signed Out Successfully',
+      message: 'Your authenticated session has ended securely.',
+    });
+  };
+
+  const hasRole = (allowed: UserRole[]): boolean => {
+    if (!token || !currentUser) return false;
+    return allowed.includes(currentUser.role);
+  };
+
+  const updateUserRole = (userId: string, newRole: UserRole) => {
+    setAllUsers((prev) =>
+      prev.map((u) => (u.id === userId ? { ...u, role: newRole } : u))
+    );
+    if (currentUser.id === userId) {
+      setCurrentUser((prev) => ({ ...prev, role: newRole }));
+    }
+
+    // Sync with backend if available
+    if (token) {
+      fetch(`http://localhost:5000/api/auth/users/${userId}/role`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ newRole }),
+      }).catch(() => {});
+    }
+  };
+
   // User Actions
   const switchRole = (role: UserRole) => {
     if (DEMO_USERS[role]) {
-      setCurrentUser(DEMO_USERS[role]);
+      const userObj = DEMO_USERS[role];
+      setCurrentUser(userObj);
+      setToken(`jwt_mock_${role}_${Date.now()}`);
       addToast({
         type: 'info',
         title: `Switched Role to ${role.toUpperCase()}`,
-        message: `Now operating as ${DEMO_USERS[role].name} (${DEMO_USERS[role].jobTitle})`,
+        message: `Now operating as ${userObj.name} (${userObj.jobTitle})`,
       });
     }
   };
@@ -678,8 +804,15 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
     <QuizbeeContext.Provider
       value={{
         currentUser,
+        token,
+        isAuthenticated,
+        login,
+        logout,
         switchRole,
         updateCurrentUser,
+        allUsers,
+        updateUserRole,
+        hasRole,
         resources,
         getResource,
         addResource,

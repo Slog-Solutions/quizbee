@@ -1,8 +1,12 @@
 export const SEED_USERS = [
   {
     id: 'usr_admin_1',
+    loginId: 'admin',
     name: 'Sarah Jenkins',
-    email: 's.jenkins@acmecloud.internal',
+    email: 'admin@quizbee.com',
+    alternateEmail: 's.jenkins@acmecloud.internal',
+    password: 'Admin@123',
+    passwordHash: '$2b$10$tQkLY2cBesAHzGk.ba/znOjWaBQVme/o3GiH.uUWaEszINwV5GLIq',
     avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150',
     role: 'admin',
     organizationId: 'org_acme',
@@ -12,8 +16,12 @@ export const SEED_USERS = [
   },
   {
     id: 'usr_trainer_1',
+    loginId: 'trainer',
     name: 'Marcus Vance',
-    email: 'm.vance@acmecloud.internal',
+    email: 'trainer@quizbee.com',
+    alternateEmail: 'm.vance@acmecloud.internal',
+    password: 'Trainer@123',
+    passwordHash: '$2b$10$3s3qsYErKNrsnwcHjoY9C.RrnRdiiFtJSeVA8JyCttSEkKB5QYv0i',
     avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
     role: 'trainer',
     organizationId: 'org_acme',
@@ -23,8 +31,12 @@ export const SEED_USERS = [
   },
   {
     id: 'usr_manager_1',
+    loginId: 'manager',
     name: 'Elena Rostova',
-    email: 'e.rostova@acmecloud.internal',
+    email: 'manager@quizbee.com',
+    alternateEmail: 'e.rostova@acmecloud.internal',
+    password: 'Manager@123',
+    passwordHash: '$2b$10$hjeBXgZ996f/onLVHDf.XODA3omWwsI9BL.lyRlR4gZ/zxYaRNxba',
     avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150',
     role: 'manager',
     organizationId: 'org_acme',
@@ -34,8 +46,12 @@ export const SEED_USERS = [
   },
   {
     id: 'usr_learner_1',
+    loginId: 'learner',
     name: 'Alex Rivera',
-    email: 'a.rivera@acmecloud.internal',
+    email: 'learner@quizbee.com',
+    alternateEmail: 'a.rivera@acmecloud.internal',
+    password: 'Learner@123',
+    passwordHash: '$2b$10$fegt6JSSvW8X6Z0PWo92Z.hXvNp2SahmbOYbsa14a4R/qhH.XsPbW',
     avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150',
     role: 'learner',
     organizationId: 'org_acme',
@@ -267,3 +283,4 @@ export const SEED_REPORTS = [
     ],
   },
 ];
+

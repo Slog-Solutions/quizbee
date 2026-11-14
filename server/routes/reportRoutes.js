@@ -2,12 +2,13 @@ import express from 'express';
 import { Report } from '../models/Report.js';
 import { SEED_REPORTS } from '../data/seedData.js';
 import { getDbStatus } from '../config/db.js';
+import { authenticateToken, requireRoles } from '../middleware/auth.js';
 
 const router = express.Router();
 let inMemoryReports = [...SEED_REPORTS];
 
-// GET /api/reports
-router.get('/', async (req, res) => {
+// GET /api/reports (RBAC: Admin, Trainer, Manager)
+router.get('/', authenticateToken, requireRoles('admin', 'trainer', 'manager'), async (req, res) => {
   if (getDbStatus()) {
     try {
       const dbReports = await Report.find();
@@ -17,14 +18,14 @@ router.get('/', async (req, res) => {
   return res.json(inMemoryReports);
 });
 
-// GET /api/reports/:id
-router.get('/:id', async (req, res) => {
+// GET /api/reports/:id (RBAC: Admin, Trainer, Manager)
+router.get('/:id', authenticateToken, requireRoles('admin', 'trainer', 'manager'), async (req, res) => {
   const report = inMemoryReports.find((r) => r.id === req.params.id || r.sessionId === req.params.id);
   if (!report) return res.status(404).json({ error: 'Report not found' });
   return res.json(report);
 });
 
-// GET /api/reports/:id/csv & /api/reports/csv/:id (Real downloadable CSV file response)
+// GET /api/reports/:id/csv & /api/reports/csv/:id (Real downloadable CSV file response - RBAC: Admin, Trainer, Manager)
 const exportCsv = (req, res) => {
   const report = inMemoryReports.find((r) => r.id === req.params.id || r.sessionId === req.params.id);
   if (!report) return res.status(404).send('Report not found');
@@ -54,7 +55,7 @@ const exportCsv = (req, res) => {
   return res.send(csvContent);
 };
 
-router.get('/:id/csv', exportCsv);
-router.get('/csv/:id', exportCsv);
+router.get('/:id/csv', authenticateToken, requireRoles('admin', 'trainer', 'manager'), exportCsv);
+router.get('/csv/:id', authenticateToken, requireRoles('admin', 'trainer', 'manager'), exportCsv);
 
 export default router;

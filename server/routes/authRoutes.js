@@ -1,50 +1,266 @@
 import express from 'express';
+import bcrypt from 'bcryptjs';
 import { User } from '../models/User.js';
 import { SEED_USERS } from '../data/seedData.js';
 import { getDbStatus } from '../config/db.js';
+import { authenticateToken, requireRoles, generateToken } from '../middleware/auth.js';
 
 const router = express.Router();
-
 let inMemoryUsers = [...SEED_USERS];
 
-// GET /api/auth/users
-router.get('/users', async (req, res) => {
+/**
+ * POST /api/auth/login
+ * Strict credential check with email / login ID and password
+ */
+router.post('/login', async (req, res) => {
+  const { loginId, email, password } = req.body;
+  const identifier = (email || loginId || '').trim().toLowerCase();
+  const providedPassword = (password || '').trim();
+
+  if (!identifier || !providedPassword) {
+    return res.status(400).json({
+      error: 'Missing Credentials',
+      message: 'Both Login ID/Email and Password are required.',
+    });
+  }
+
+  // Find user by email, alternateEmail, loginId, or id
+  let user = inMemoryUsers.find(
+    (u) =>
+      u.email.toLowerCase() === identifier ||
+      (u.alternateEmail && u.alternateEmail.toLowerCase() === identifier) ||
+      (u.loginId && u.loginId.toLowerCase() === identifier) ||
+      u.id.toLowerCase() === identifier
+  );
+
+  // If connected to MongoDB, query database
   if (getDbStatus()) {
     try {
-      const users = await User.find();
-      return res.json(users);
-    } catch {
-      // Fallback
+      const dbUser = await User.findOne({
+        $or: [{ email: identifier }, { id: identifier }],
+      });
+      if (dbUser) {
+        user = dbUser;
+      }
+    } catch (err) {
+      console.warn('DB lookup failed, using fallback:', err.message);
     }
   }
-  return res.json(inMemoryUsers);
-});
 
-// POST /api/auth/login
-router.post('/login', async (req, res) => {
-  const { email, role } = req.body;
-  const user = inMemoryUsers.find(
-    (u) => u.email.toLowerCase() === (email || '').toLowerCase() || (role && u.role === role)
-  ) || inMemoryUsers[0];
+  if (!user) {
+    return res.status(401).json({
+      error: 'Invalid Credentials',
+      message: 'No account found with the provided Login ID/Email.',
+    });
+  }
+
+  // Password verification
+  let isPasswordValid = false;
+  if (user.passwordHash) {
+    isPasswordValid = await bcrypt.compare(providedPassword, user.passwordHash);
+  }
+  if (!isPasswordValid && user.password) {
+    isPasswordValid = user.password === providedPassword;
+  }
+  if (!isPasswordValid && typeof user.comparePassword === 'function') {
+    isPasswordValid = await user.comparePassword(providedPassword);
+  }
+
+  if (!isPasswordValid) {
+    console.warn(`\x1b[31m[Auth Failed]\x1b[0m Invalid password attempt for: ${identifier}`);
+    return res.status(401).json({
+      error: 'Invalid Credentials',
+      message: 'The password you entered is incorrect. Please check your credentials.',
+    });
+  }
+
+  // Create JWT token with user's role payload
+  const token = generateToken(user);
+
+  // Strip sensitive fields
+  const safeUser = {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    avatar: user.avatar,
+    organizationId: user.organizationId,
+    organizationName: user.organizationName,
+    department: user.department,
+    jobTitle: user.jobTitle,
+  };
+
+  console.log(`\x1b[32m[Auth Success]\x1b[0m ${safeUser.name} (${safeUser.email}) logged in as [${safeUser.role.toUpperCase()}]`);
 
   return res.json({
     success: true,
-    user,
-    token: 'jwt_mock_token_' + Math.random().toString(36).substring(2),
+    token,
+    user: safeUser,
+    rolePortal: getRoleDefaultPortal(safeUser.role),
   });
 });
 
-// POST /api/auth/register
+/**
+ * Helper to determine default landing portal for a role
+ */
+function getRoleDefaultPortal(role) {
+  switch (role) {
+    case 'admin':
+      return '/admin';
+    case 'trainer':
+      return '/app';
+    case 'manager':
+      return '/manager';
+    case 'learner':
+      return '/learn';
+    default:
+      return '/learn';
+  }
+}
+
+/**
+ * GET /api/auth/me
+ * Returns current authenticated user and role permissions
+ */
+router.get('/me', authenticateToken, async (req, res) => {
+  const user = inMemoryUsers.find((u) => u.id === req.user.id) || req.user;
+  const safeUser = {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    avatar: user.avatar,
+    organizationId: user.organizationId,
+    organizationName: user.organizationName,
+    department: user.department,
+    jobTitle: user.jobTitle,
+  };
+
+  return res.json({
+    authenticated: true,
+    user: safeUser,
+    permissions: getRolePermissions(safeUser.role),
+    rolePortal: getRoleDefaultPortal(safeUser.role),
+  });
+});
+
+/**
+ * Permissions matrix for RBAC
+ */
+function getRolePermissions(role) {
+  return {
+    canAccessAdminPortal: role === 'admin',
+    canManageBilling: role === 'admin',
+    canManageOrganizationMembers: role === 'admin',
+    canChangeUserRoles: role === 'admin',
+    canCreateContent: role === 'admin' || role === 'trainer',
+    canUseAiStudio: role === 'admin' || role === 'trainer',
+    canEditQuizzesAndLessons: role === 'admin' || role === 'trainer',
+    canHostLiveSessions: role === 'admin' || role === 'trainer',
+    canViewTeamCompliance: role === 'admin' || role === 'trainer' || role === 'manager',
+    canAssignActivitiesToTeam: role === 'admin' || role === 'manager',
+    canExportAuditCsv: role === 'admin' || role === 'trainer' || role === 'manager',
+    canParticipateInActivities: true,
+  };
+}
+
+/**
+ * GET /api/auth/users
+ * Protected: Admin and Manager only
+ */
+router.get('/users', authenticateToken, requireRoles('admin', 'manager'), async (req, res) => {
+  if (getDbStatus()) {
+    try {
+      const users = await User.find({}, '-password -passwordHash');
+      if (users && users.length > 0) return res.json(users);
+    } catch {}
+  }
+
+  const safeUsers = inMemoryUsers.map((u) => ({
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    role: u.role,
+    avatar: u.avatar,
+    organizationId: u.organizationId,
+    organizationName: u.organizationName,
+    department: u.department,
+    jobTitle: u.jobTitle,
+  }));
+
+  return res.json(safeUsers);
+});
+
+/**
+ * PATCH /api/auth/users/:id/role
+ * Protected: Admin ONLY (Role promotion/demotion)
+ */
+router.patch('/users/:id/role', authenticateToken, requireRoles('admin'), async (req, res) => {
+  const { newRole } = req.body;
+  const validRoles = ['admin', 'trainer', 'manager', 'learner'];
+
+  if (!validRoles.includes(newRole)) {
+    return res.status(400).json({
+      error: 'Invalid Role',
+      message: `Role must be one of: [${validRoles.join(', ')}]`,
+    });
+  }
+
+  const user = inMemoryUsers.find((u) => u.id === req.params.id);
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+
+  const oldRole = user.role;
+  user.role = newRole;
+
+  if (getDbStatus()) {
+    try {
+      await User.findOneAndUpdate({ id: req.params.id }, { role: newRole });
+    } catch {}
+  }
+
+  console.log(`\x1b[33m[RBAC Role Changed]\x1b[0m Admin ${req.user.email} updated user ${user.email} from ${oldRole} -> ${newRole}`);
+
+  return res.json({
+    success: true,
+    message: `User role updated successfully from ${oldRole} to ${newRole}`,
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+    },
+  });
+});
+
+/**
+ * POST /api/auth/register
+ */
 router.post('/register', async (req, res) => {
-  const { name, email, role, organizationName, department } = req.body;
+  const { name, email, password, role = 'learner', organizationName, department } = req.body;
+  
+  if (!email || !password) {
+    return res.status(400).json({ error: 'Email and password are required' });
+  }
+
+  const existing = inMemoryUsers.find((u) => u.email.toLowerCase() === email.toLowerCase());
+  if (existing) {
+    return res.status(409).json({ error: 'An account with this email already exists' });
+  }
+
+  const passwordHash = await bcrypt.hash(password, 10);
   const newUser = {
     id: 'usr_' + Math.random().toString(36).substring(2, 9),
-    name: name || 'Enterprise User',
-    email: email || `user_${Date.now()}@acmecloud.internal`,
-    role: role || 'trainer',
+    name: name || 'Enterprise Learner',
+    email: email.toLowerCase(),
+    password,
+    passwordHash,
+    role: ['admin', 'trainer', 'manager', 'learner'].includes(role) ? role : 'learner',
     organizationName: organizationName || 'Acme Technologies Inc.',
     organizationId: 'org_acme',
-    department: department || 'Operations',
+    department: department || 'Engineering',
+    jobTitle: 'Team Member',
     avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
   };
 
@@ -56,7 +272,19 @@ router.post('/register', async (req, res) => {
     } catch {}
   }
 
-  return res.status(201).json({ success: true, user: newUser });
+  const token = generateToken(newUser);
+  return res.status(201).json({
+    success: true,
+    token,
+    user: {
+      id: newUser.id,
+      name: newUser.name,
+      email: newUser.email,
+      role: newUser.role,
+      avatar: newUser.avatar,
+    },
+    rolePortal: getRoleDefaultPortal(newUser.role),
+  });
 });
 
 export default router;

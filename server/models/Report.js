@@ -38,3 +38,4 @@ const ReportSchema = new mongoose.Schema(
 );
 
 export const Report = mongoose.models.Report || mongoose.model('Report', ReportSchema);
+

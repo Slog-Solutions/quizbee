@@ -1,12 +1,29 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { UserRole } from '../../types';
 import { ShieldCheck, GraduationCap, Briefcase, UserCheck, ChevronDown, Check } from 'lucide-react';
 
 export const RoleSwitcher: React.FC = () => {
   const { currentUser, switchRole } = useQuizbee();
+  const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+
+  const getPortalPath = (role: UserRole) => {
+    switch (role) {
+      case 'admin':
+        return '/admin';
+      case 'trainer':
+        return '/app';
+      case 'manager':
+        return '/manager';
+      case 'learner':
+        return '/learn';
+      default:
+        return '/learn';
+    }
+  };
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -78,6 +95,7 @@ export const RoleSwitcher: React.FC = () => {
                   onClick={() => {
                     switchRole(item.role);
                     setIsOpen(false);
+                    navigate(getPortalPath(item.role));
                   }}
                   className={`w-full flex items-start gap-3 p-2.5 rounded-xl text-left transition-colors ${
                     isSelected ? 'bg-[#FFF8F4] border border-[#FF319F]/30' : 'hover:bg-[#F5EFF2]'

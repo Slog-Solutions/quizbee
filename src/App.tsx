@@ -2,6 +2,8 @@ import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QuizbeeProvider } from './context/QuizbeeContext';
 import { ToastContainer } from './components/common/Toast';
+import { ProtectedRoute } from './components/auth/ProtectedRoute';
+import { RoleGuard } from './components/auth/RoleGuard';
 
 // Public Pages
 import { HomePage } from './pages/public/HomePage';
@@ -28,7 +30,13 @@ import { SignupPage } from './pages/auth/SignupPage';
 import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
 import { OnboardingPage } from './pages/auth/OnboardingPage';
 
-// Admin / Trainer Workspace
+// Admin Portal (Dedicated /admin)
+import { AdminPortalPage } from './pages/admin/AdminPortalPage';
+
+// Manager Portal (Dedicated /manager)
+import { ManagerPortalPage } from './pages/manager/ManagerPortalPage';
+
+// Trainer Workspace Pages
 import { DashboardPage } from './pages/app/DashboardPage';
 import { AiStudioPage } from './pages/app/AiStudioPage';
 import { LibraryPage } from './pages/app/LibraryPage';
@@ -91,38 +99,288 @@ export const App: React.FC = () => {
           <Route path="/onboarding/*" element={<OnboardingPage />} />
           <Route path="/invite/:token" element={<JoinPage />} />
 
-          {/* Admin / Trainer Workspace */}
-          <Route path="/app" element={<DashboardPage />} />
-          <Route path="/app/create" element={<LibraryPage />} />
-          <Route path="/app/ai-studio" element={<AiStudioPage />} />
-          <Route path="/app/library" element={<LibraryPage />} />
-          <Route path="/app/library/:resourceId" element={<EditorPage />} />
-          <Route path="/app/editor/:resourceId" element={<EditorPage />} />
-          <Route path="/app/courses" element={<CoursesPage />} />
-          <Route path="/app/courses/:courseId" element={<CourseDetailPage />} />
-          <Route path="/app/groups" element={<GroupsPage />} />
-          <Route path="/app/groups/:groupId" element={<GroupDetailPage />} />
-          <Route path="/app/teams" element={<GroupsPage />} />
-          <Route path="/app/sessions" element={<SessionsPage />} />
-          <Route path="/app/reports" element={<ReportsPage />} />
-          <Route path="/app/reports/:reportId" element={<ReportDetailPage />} />
-          <Route path="/app/manage-members" element={<ManageMembersPage />} />
-          <Route path="/app/integrations" element={<IntegrationsPage />} />
-          <Route path="/app/settings" element={<SettingsPage />} />
-          <Route path="/app/billing" element={<BillingPage />} />
-          <Route path="/app/roleplay" element={<RoleplayPage />} />
+          {/* ======================================================== */}
+          {/* 1. SUPER ADMIN PORTAL (Guarded for Admin Only)            */}
+          {/* ======================================================== */}
+          <Route
+            path="/admin"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin']}>
+                  <AdminPortalPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/manage-members"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin']}>
+                  <ManageMembersPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/integrations"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin']}>
+                  <IntegrationsPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/settings"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin']}>
+                  <SettingsPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/billing"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin']}>
+                  <BillingPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
 
-          {/* Learner Experience */}
+          {/* ======================================================== */}
+          {/* 2. MANAGER PORTAL (Guarded for Manager & Admin)           */}
+          {/* ======================================================== */}
+          <Route
+            path="/manager"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'manager']}>
+                  <ManagerPortalPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+
+          {/* ======================================================== */}
+          {/* 3. TRAINER / CREATOR WORKSPACE (Guarded for Trainer/Admin) */}
+          {/* ======================================================== */}
+          <Route
+            path="/app"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
+                  <DashboardPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/create"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
+                  <LibraryPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/ai-studio"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
+                  <AiStudioPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/library"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
+                  <LibraryPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/library/:resourceId"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
+                  <EditorPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/editor/:resourceId"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
+                  <EditorPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/courses"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
+                  <CoursesPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/courses/:courseId"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
+                  <CourseDetailPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/groups"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer', 'manager']}>
+                  <GroupsPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/groups/:groupId"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer', 'manager']}>
+                  <GroupDetailPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/teams"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer', 'manager']}>
+                  <GroupsPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/sessions"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
+                  <SessionsPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/reports"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer', 'manager']}>
+                  <ReportsPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/reports/:reportId"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer', 'manager']}>
+                  <ReportDetailPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/app/roleplay"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
+                  <RoleplayPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+
+          {/* ======================================================== */}
+          {/* 4. LEARNER EXPERIENCE (Guarded for Authenticated Users)   */}
+          {/* ======================================================== */}
           <Route path="/join" element={<JoinPage />} />
           <Route path="/join/:code" element={<LobbyPage />} />
-          <Route path="/learn" element={<LearnerHomePage />} />
-          <Route path="/learn/activities/:activityId" element={<PlayRoomPage />} />
-          <Route path="/learn/courses/:courseId" element={<LearnerCoursePage />} />
-          <Route path="/learn/history" element={<LearnerHistoryPage />} />
-          <Route path="/learn/profile" element={<LearnerProfilePage />} />
+          <Route
+            path="/learn"
+            element={
+              <ProtectedRoute>
+                <LearnerHomePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/learn/activities/:activityId"
+            element={
+              <ProtectedRoute>
+                <PlayRoomPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/learn/courses/:courseId"
+            element={
+              <ProtectedRoute>
+                <LearnerCoursePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/learn/history"
+            element={
+              <ProtectedRoute>
+                <LearnerHistoryPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/learn/profile"
+            element={
+              <ProtectedRoute>
+                <LearnerProfilePage />
+              </ProtectedRoute>
+            }
+          />
 
-          {/* Live Delivery Arena */}
-          <Route path="/host/:sessionId" element={<HostRoomPage />} />
+          {/* ======================================================== */}
+          {/* 5. LIVE DELIVERY ARENA                                   */}
+          {/* Host room is strictly guarded for Trainer & Admin        */}
+          {/* ======================================================== */}
+          <Route
+            path="/host/:sessionId"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
+                  <HostRoomPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
           <Route path="/play/:sessionId" element={<PlayRoomPage />} />
           <Route path="/results/:sessionId" element={<ResultsPage />} />
 
@@ -138,4 +396,3 @@ export const App: React.FC = () => {
 };
 
 export default App;
-

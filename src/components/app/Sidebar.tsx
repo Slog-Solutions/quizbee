@@ -18,6 +18,8 @@ import {
   PlusCircle,
   LogOut,
   ExternalLink,
+  ShieldCheck,
+  Briefcase,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -26,7 +28,7 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, openCreateModal }) => {
-  const { currentUser } = useQuizbee();
+  const { currentUser, logout } = useQuizbee();
   const navigate = useNavigate();
 
   const navItems = [
@@ -46,6 +48,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, openCreateModal
   ];
 
   const adminItems = [
+    { label: 'Admin Console', path: '/admin', icon: <ShieldCheck className="w-4 h-4 text-rose-600" />, badge: 'RBAC' },
     { label: 'Manage Members', path: '/app/manage-members', icon: <UserCog className="w-4 h-4" /> },
     { label: 'Integrations (LMS/SSO)', path: '/app/integrations', icon: <Workflow className="w-4 h-4" /> },
     { label: 'Organization Settings', path: '/app/settings', icon: <Settings className="w-4 h-4" /> },
@@ -110,29 +113,65 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, openCreateModal
           ))}
         </div>
 
-        {/* Administration Section */}
-        <div className="space-y-1">
-          <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-[#756873] mb-1">
-            Administration
-          </p>
-          {adminItems.map((item) => (
-            <NavLink
-              key={item.path}
-              to={item.path}
+        {/* Administration Section - RBAC Guarded for Admin */}
+        {currentUser.role === 'admin' && (
+          <div className="space-y-1">
+            <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-rose-700 mb-1 flex items-center justify-between">
+              <span>Administration (Admin Only)</span>
+              <ShieldCheck className="w-3 h-3 text-rose-600" />
+            </p>
+            {adminItems.map((item) => (
+              <NavLink
+                key={item.path}
+                to={item.path}
+                onClick={onCloseMobile}
+                className={({ isActive }) =>
+                  `flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all ${
+                    isActive
+                      ? 'bg-rose-50 text-rose-700 font-bold border border-rose-300'
+                      : 'text-[#21151E] hover:bg-[#F5EFF2] hover:text-[#3D172D]'
+                  }`
+                }
+              >
+                <div className="flex items-center gap-2.5">
+                  {item.icon}
+                  <span>{item.label}</span>
+                </div>
+                {item.badge && (
+                  <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700">
+                    {item.badge}
+                  </span>
+                )}
+              </NavLink>
+            ))}
+          </div>
+        )}
+
+        {/* Manager Portal Shortcut for Managers/Admins */}
+        {(currentUser.role === 'manager' || currentUser.role === 'admin') && (
+          <div className="p-3 rounded-2xl bg-amber-50/60 border border-amber-200 space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="text-[11px] font-bold text-amber-900 flex items-center gap-1.5">
+                <Briefcase className="w-3.5 h-3.5 text-amber-600" />
+                <span>Manager Portal</span>
+              </p>
+              <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-200 text-amber-800">
+                Team
+              </span>
+            </div>
+            <p className="text-[11px] text-[#756873]">
+              Review department compliance rosters and export team audits.
+            </p>
+            <Link
+              to="/manager"
               onClick={onCloseMobile}
-              className={({ isActive }) =>
-                `flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all ${
-                  isActive
-                    ? 'bg-[#FFF8F4] text-[#FF319F] font-bold border border-[#FF319F]/30'
-                    : 'text-[#21151E] hover:bg-[#F5EFF2] hover:text-[#3D172D]'
-                }`
-              }
+              className="inline-flex items-center justify-between w-full px-2.5 py-1.5 rounded-lg text-xs font-bold text-amber-900 bg-white border border-amber-300 hover:border-amber-500 transition-colors"
             >
-              {item.icon}
-              <span>{item.label}</span>
-            </NavLink>
-          ))}
-        </div>
+              <span>Open Team Dashboard</span>
+              <ExternalLink className="w-3 h-3 text-amber-600" />
+            </Link>
+          </div>
+        )}
 
         {/* Learner Experience Shortcut */}
         <div className="p-3 rounded-2xl bg-[#F5EFF2] border border-[#E8DDE4] space-y-2">
@@ -171,15 +210,33 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, openCreateModal
           />
           <div className="flex-1 min-w-0">
             <p className="text-xs font-bold text-[#3D172D] truncate">{currentUser.name}</p>
-            <p className="text-[10px] text-[#756873] truncate capitalize">{currentUser.role} • {currentUser.organizationName}</p>
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`text-[9px] font-black uppercase px-1.5 py-0.2 rounded-full border ${
+                  currentUser.role === 'admin'
+                    ? 'bg-rose-100 text-rose-800 border-rose-300'
+                    : currentUser.role === 'trainer'
+                    ? 'bg-purple-100 text-purple-800 border-purple-300'
+                    : currentUser.role === 'manager'
+                    ? 'bg-amber-100 text-amber-800 border-amber-300'
+                    : 'bg-blue-100 text-blue-800 border-blue-300'
+                }`}
+              >
+                {currentUser.role}
+              </span>
+              <span className="text-[10px] text-[#756873] truncate">{currentUser.organizationName}</span>
+            </div>
           </div>
-          <Link
-            to="/login"
-            title="Sign out / Switch account"
-            className="p-1.5 rounded-lg text-[#756873] hover:text-rose-600 hover:bg-rose-50 transition-colors"
+          <button
+            onClick={() => {
+              logout();
+              navigate('/login');
+            }}
+            title="Sign out / Terminate session"
+            className="p-1.5 rounded-lg text-[#756873] hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
-          </Link>
+          </button>
         </div>
       </div>
     </aside>
