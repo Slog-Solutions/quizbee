@@ -4,6 +4,7 @@ import { User } from '../models/User.js';
 import { SEED_USERS } from '../data/seedData.js';
 import { getDbStatus } from '../config/db.js';
 import { authenticateToken, requireRoles, generateToken } from '../middleware/auth.js';
+import { recordAuditEvent } from '../utils/auditStore.js';
 
 const router = express.Router();
 let inMemoryUsers = [...SEED_USERS];
@@ -54,20 +55,24 @@ router.post('/login', async (req, res) => {
     });
   }
 
-  // Password verification
+  // Password verification (strict bcrypt check)
   let isPasswordValid = false;
   if (user.passwordHash) {
     isPasswordValid = await bcrypt.compare(providedPassword, user.passwordHash);
-  }
-  if (!isPasswordValid && user.password) {
-    isPasswordValid = user.password === providedPassword;
-  }
-  if (!isPasswordValid && typeof user.comparePassword === 'function') {
+  } else if (typeof user.comparePassword === 'function') {
     isPasswordValid = await user.comparePassword(providedPassword);
   }
 
   if (!isPasswordValid) {
     console.warn(`\x1b[31m[Auth Failed]\x1b[0m Invalid password attempt for: ${identifier}`);
+    recordAuditEvent({
+      event: 'Failed Auth Attempt',
+      details: `Invalid password attempt for ${identifier}`,
+      actor: identifier,
+      actorRole: user.role,
+      status: 'warning',
+      ip: req.ip || 'unknown',
+    });
     return res.status(401).json({
       error: 'Invalid Credentials',
       message: 'The password you entered is incorrect. Please check your credentials.',
@@ -91,6 +96,14 @@ router.post('/login', async (req, res) => {
   };
 
   console.log(`\x1b[32m[Auth Success]\x1b[0m ${safeUser.name} (${safeUser.email}) logged in as [${safeUser.role.toUpperCase()}]`);
+  recordAuditEvent({
+    event: 'User Sign-In',
+    details: `${safeUser.name} (${safeUser.email}) authenticated as [${safeUser.role}]`,
+    actor: safeUser.email,
+    actorRole: safeUser.role,
+    status: 'success',
+    ip: req.ip || 'unknown',
+  });
 
   return res.json({
     success: true,
@@ -221,6 +234,14 @@ router.patch('/users/:id/role', authenticateToken, requireRoles('admin'), async 
   }
 
   console.log(`\x1b[33m[RBAC Role Changed]\x1b[0m Admin ${req.user.email} updated user ${user.email} from ${oldRole} -> ${newRole}`);
+  recordAuditEvent({
+    event: 'Role Elevation / Update',
+    details: `Admin ${req.user.email} changed ${user.email} role from [${oldRole}] to [${newRole}]`,
+    actor: req.user.email,
+    actorRole: 'admin',
+    status: 'success',
+    ip: req.ip || 'unknown',
+  });
 
   return res.json({
     success: true,
@@ -236,15 +257,17 @@ router.patch('/users/:id/role', authenticateToken, requireRoles('admin'), async 
 
 /**
  * POST /api/auth/register
+ * Security: Public registration ALWAYS assigns 'learner' role to prevent privilege escalation.
  */
 router.post('/register', async (req, res) => {
-  const { name, email, password, role = 'learner', organizationName, department } = req.body;
-  
-  if (!email || !password) {
-    return res.status(400).json({ error: 'Email and password are required' });
+  const { name, email, password, organizationName, department } = req.body;
+
+  if (!email || !password || String(password).length < 8) {
+    return res.status(400).json({ error: 'Valid email and password (min 8 characters) are required' });
   }
 
-  const existing = inMemoryUsers.find((u) => u.email.toLowerCase() === email.toLowerCase());
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const existing = inMemoryUsers.find((u) => u.email.toLowerCase() === normalizedEmail);
   if (existing) {
     return res.status(409).json({ error: 'An account with this email already exists' });
   }
@@ -252,11 +275,10 @@ router.post('/register', async (req, res) => {
   const passwordHash = await bcrypt.hash(password, 10);
   const newUser = {
     id: 'usr_' + Math.random().toString(36).substring(2, 9),
-    name: name || 'Enterprise Learner',
-    email: email.toLowerCase(),
-    password,
+    name: String(name || 'Enterprise Learner').slice(0, 80),
+    email: normalizedEmail,
     passwordHash,
-    role: ['admin', 'trainer', 'manager', 'learner'].includes(role) ? role : 'learner',
+    role: 'learner', // Strict least-privilege default
     organizationName: organizationName || 'Acme Technologies Inc.',
     organizationId: 'org_acme',
     department: department || 'Engineering',
@@ -268,9 +290,18 @@ router.post('/register', async (req, res) => {
 
   if (getDbStatus()) {
     try {
-      await User.create(newUser);
+      await User.create({ ...newUser, password });
     } catch {}
   }
+
+  recordAuditEvent({
+    event: 'User Registered',
+    details: `New learner account created: ${newUser.email}`,
+    actor: newUser.email,
+    actorRole: 'learner',
+    status: 'success',
+    ip: req.ip || 'unknown',
+  });
 
   const token = generateToken(newUser);
   return res.status(201).json({
@@ -282,8 +313,25 @@ router.post('/register', async (req, res) => {
       email: newUser.email,
       role: newUser.role,
       avatar: newUser.avatar,
+      organizationId: newUser.organizationId,
+      organizationName: newUser.organizationName,
+      department: newUser.department,
+      jobTitle: newUser.jobTitle,
     },
     rolePortal: getRoleDefaultPortal(newUser.role),
+  });
+});
+
+/**
+ * POST /api/auth/forgot-password
+ * Returns generic response to prevent account enumeration
+ */
+router.post('/forgot-password', (req, res) => {
+  const { email } = req.body;
+  if (!email) return res.status(400).json({ error: 'Email is required' });
+  return res.json({
+    success: true,
+    message: 'If an account matches that email, password reset instructions have been queued.',
   });
 });
 

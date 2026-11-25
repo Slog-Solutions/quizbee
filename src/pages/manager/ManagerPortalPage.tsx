@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
+import { apiRequest } from '../../utils/api';
 import { Logo } from '../../components/common/Logo';
 import {
   Briefcase,
@@ -97,9 +98,18 @@ export const ManagerPortalPage: React.FC = () => {
     });
   };
 
-  const handleAssignSubmit = (e: React.FormEvent) => {
+  const handleAssignSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const resource = resources.find((r) => r.id === selectedResource);
+    await apiRequest('/api/groups/grp_eng/assign', {
+      method: 'POST',
+      body: JSON.stringify({
+        resourceId: selectedResource,
+        resourceTitle: resource?.title || 'Selected Module',
+        dueDate,
+      }),
+    }).catch(() => {});
+
     addToast({
       type: 'success',
       title: 'Activity Assigned to Department',
@@ -108,13 +118,18 @@ export const ManagerPortalPage: React.FC = () => {
     setIsAssignModalOpen(false);
   };
 
+  const sanitizeCsv = (val: unknown) => {
+    const str = String(val ?? '').replace(/"/g, '""');
+    return /^[=+\-@\t\r]/.test(str) ? `"'${str}"` : `"${str}"`;
+  };
+
   const handleExportCsv = () => {
     const headers = ['Learner Name', 'Email', 'Job Title', 'Status', 'Accuracy (%)', 'Completed Count'];
     const rows = teamMembers.map((m) => [
-      `"${m.name}"`,
-      `"${m.email}"`,
-      `"${m.title}"`,
-      m.complianceStatus,
+      sanitizeCsv(m.name),
+      sanitizeCsv(m.email),
+      sanitizeCsv(m.title),
+      sanitizeCsv(m.complianceStatus),
       `${m.accuracyPercent}%`,
       `${m.completedActivities}/${m.assignedActivities}`,
     ]);
@@ -447,3 +462,4 @@ export const ManagerPortalPage: React.FC = () => {
     </div>
   );
 };
+

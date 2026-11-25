@@ -14,7 +14,6 @@ import {
 import {
   CURRENT_DEMO_USER,
   DEMO_USERS,
-  DEMO_ACCOUNTS,
   INITIAL_RESOURCES,
   INITIAL_COURSES,
   INITIAL_GROUPS,
@@ -22,6 +21,8 @@ import {
   INITIAL_REPORTS,
   INITIAL_ROLEPLAYS,
 } from '../data/mockData';
+import { apiRequest, getAuthToken, setAuthToken } from '../utils/api';
+import { getSocket, reconnectSocketWithAuth } from '../utils/socket';
 
 export interface ToastMessage {
   id: string;
@@ -88,10 +89,8 @@ const QuizbeeContext = createContext<QuizbeeContextType | undefined>(undefined);
 const STORAGE_KEY_PREFIX = 'quizbee_v1_';
 
 export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // 1. Auth & User State
-  const [token, setToken] = useState<string | null>(() => {
-    return localStorage.getItem(`${STORAGE_KEY_PREFIX}token`) || 'demo_token_admin';
-  });
+  // 1. Auth & User State (No default admin token!)
+  const [token, setToken] = useState<string | null>(() => getAuthToken());
 
   const [currentUser, setCurrentUser] = useState<User>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY_PREFIX}user`);
@@ -155,8 +154,25 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // BroadcastChannel unsupported fallback
     }
 
+    // Socket.io real-time listener for live sessions across devices
+    let socket: ReturnType<typeof getSocket> | null = null;
+    try {
+      socket = getSocket();
+      socket.on('session-updated', (updatedSession: Session) => {
+        if (updatedSession?.joinCode) {
+          setSessions((prev) => ({
+            ...prev,
+            [updatedSession.joinCode]: updatedSession,
+          }));
+        }
+      });
+    } catch {
+      // Ignore if socket unavailable
+    }
+
     return () => {
       channel?.close();
+      socket?.off('session-updated');
     };
   }, []);
 
@@ -221,7 +237,61 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  // Auth & RBAC Actions
+  // Hydrate authenticated state from Express/MongoDB backend
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+
+    const syncFromBackend = async () => {
+      try {
+        const me = await apiRequest<{ authenticated: boolean; user: User }>('/api/auth/me');
+        if (cancelled) return;
+        if (me.status === 401) {
+          setToken(null);
+          setAuthToken(null);
+          return;
+        }
+        const activeUser = me.ok && me.data?.user ? me.data.user : currentUser;
+        if (me.ok && me.data?.user) {
+          setCurrentUser(me.data.user);
+        }
+
+        const [resList, courseList] = await Promise.all([
+          apiRequest<Resource[]>('/api/resources'),
+          apiRequest<Course[]>('/api/courses'),
+        ]);
+        if (cancelled) return;
+        if (resList.ok && Array.isArray(resList.data)) setResources(resList.data);
+        if (courseList.ok && Array.isArray(courseList.data)) setCourses(courseList.data);
+
+        if (['admin', 'trainer', 'manager'].includes(activeUser.role)) {
+          const [grpList, repList] = await Promise.all([
+            apiRequest<Group[]>('/api/groups'),
+            apiRequest<Report[]>('/api/reports'),
+          ]);
+          if (cancelled) return;
+          if (grpList.ok && Array.isArray(grpList.data)) setGroups(grpList.data);
+          if (repList.ok && Array.isArray(repList.data)) setReports(repList.data);
+        }
+
+        if (['admin', 'manager'].includes(activeUser.role)) {
+          const usersRes = await apiRequest<User[]>('/api/auth/users');
+          if (!cancelled && usersRes.ok && Array.isArray(usersRes.data)) {
+            setAllUsers(usersRes.data);
+          }
+        }
+      } catch {
+        // Keep cached state if backend is temporarily unavailable
+      }
+    };
+
+    syncFromBackend();
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  // Auth & RBAC Actions (Strictly Server-Verified)
   const login = async (
     loginId: string,
     password: string
@@ -230,15 +300,23 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const pwClean = password.trim();
 
     try {
-      const res = await fetch('http://localhost:5000/api/auth/login', {
+      const { ok, data } = await apiRequest<{
+        success?: boolean;
+        token?: string;
+        user?: User;
+        rolePortal?: string;
+        message?: string;
+        error?: string;
+      }>('/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: idClean, password: pwClean }),
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
+
+      if (ok && data.success && data.token && data.user) {
+        setAuthToken(data.token);
         setToken(data.token);
         setCurrentUser(data.user);
+        reconnectSocketWithAuth();
         addToast({
           type: 'success',
           title: `Welcome back, ${data.user.name}`,
@@ -246,41 +324,24 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
         return { success: true, rolePortal: data.rolePortal };
       }
+
+      return {
+        success: false,
+        error: data?.message || data?.error || 'Invalid Login ID or Password.',
+      };
     } catch {
-      // Backend offline fallback handled below
+      return {
+        success: false,
+        error: 'Unable to reach authentication server. Please ensure the backend is running.',
+      };
     }
-
-    // Client-side verification fallback using pre-seeded accounts
-    const match = DEMO_ACCOUNTS.find(
-      (acc) =>
-        (acc.email.toLowerCase() === idClean ||
-          acc.loginId.toLowerCase() === idClean ||
-          (acc.alternateEmail && acc.alternateEmail.toLowerCase() === idClean)) &&
-        acc.password === pwClean
-    );
-
-    if (match) {
-      const userObj = DEMO_USERS[match.role];
-      const mockToken = `jwt_mock_${match.role}_${Date.now()}`;
-      setToken(mockToken);
-      setCurrentUser(userObj);
-      addToast({
-        type: 'success',
-        title: `Welcome, ${userObj.name}`,
-        message: `Authenticated as [${userObj.role.toUpperCase()}] via RBAC.`,
-      });
-      return { success: true, rolePortal: match.portalPath };
-    }
-
-    return {
-      success: false,
-      error: 'Invalid Login ID or Password. Please verify your corporate credentials.',
-    };
   };
 
   const logout = () => {
     setToken(null);
-    localStorage.removeItem(`${STORAGE_KEY_PREFIX}token`);
+    setAuthToken(null);
+    localStorage.removeItem(`${STORAGE_KEY_PREFIX}user`);
+    reconnectSocketWithAuth();
     addToast({
       type: 'info',
       title: 'Signed Out Successfully',
@@ -301,31 +362,21 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setCurrentUser((prev) => ({ ...prev, role: newRole }));
     }
 
-    // Sync with backend if available
     if (token) {
-      fetch(`http://localhost:5000/api/auth/users/${userId}/role`, {
+      apiRequest(`/api/auth/users/${userId}/role`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({ newRole }),
       }).catch(() => {});
     }
   };
 
-  // User Actions
+  // User Actions (Disabled unauthenticated role bypass)
   const switchRole = (role: UserRole) => {
-    if (DEMO_USERS[role]) {
-      const userObj = DEMO_USERS[role];
-      setCurrentUser(userObj);
-      setToken(`jwt_mock_${role}_${Date.now()}`);
-      addToast({
-        type: 'info',
-        title: `Switched Role to ${role.toUpperCase()}`,
-        message: `Now operating as ${userObj.name} (${userObj.jobTitle})`,
-      });
-    }
+    addToast({
+      type: 'warning',
+      title: 'Authentication Required',
+      message: `Please sign in via /login to switch to the ${role.toUpperCase()} portal.`,
+    });
   };
 
   const updateCurrentUser = (userData: Partial<User>) => {
@@ -346,6 +397,13 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       updatedAt: new Date().toISOString(),
     };
     setResources((prev) => [newRes, ...prev]);
+    apiRequest<Resource>('/api/resources', { method: 'POST', body: JSON.stringify(data) })
+      .then(({ ok, data: created }) => {
+        if (ok && created?.id) {
+          setResources((prev) => prev.map((r) => (r.id === newRes.id ? created : r)));
+        }
+      })
+      .catch(() => {});
     addToast({ type: 'success', title: 'Resource Created', message: `"${newRes.title}" is saved.` });
     return newRes;
   };
@@ -356,11 +414,13 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
         r.id === id ? { ...r, ...updates, updatedAt: new Date().toISOString() } : r
       )
     );
+    apiRequest(`/api/resources/${id}`, { method: 'PUT', body: JSON.stringify(updates) }).catch(() => {});
   };
 
   const deleteResource = (id: string) => {
     const res = resources.find((r) => r.id === id);
     setResources((prev) => prev.filter((r) => r.id !== id));
+    apiRequest(`/api/resources/${id}`, { method: 'DELETE' }).catch(() => {});
     addToast({ type: 'info', title: 'Resource Deleted', message: res ? `"${res.title}" removed.` : '' });
   };
 
@@ -397,6 +457,7 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       updatedAt: new Date().toISOString(),
     };
     setCourses((prev) => [newCourse, ...prev]);
+    apiRequest('/api/courses', { method: 'POST', body: JSON.stringify(courseData) }).catch(() => {});
     addToast({ type: 'success', title: 'Course Pathway Created', message: newCourse.title });
     return newCourse;
   };
@@ -407,6 +468,7 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
         c.id === id ? { ...c, ...updates, updatedAt: new Date().toISOString() } : c
       )
     );
+    apiRequest(`/api/courses/${id}`, { method: 'PUT', body: JSON.stringify(updates) }).catch(() => {});
   };
 
   // Group Actions
@@ -421,6 +483,7 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       createdAt: new Date().toISOString(),
     };
     setGroups((prev) => [newGroup, ...prev]);
+    apiRequest('/api/groups', { method: 'POST', body: JSON.stringify(groupData) }).catch(() => {});
     addToast({ type: 'success', title: 'Department / Group Created', message: newGroup.name });
     return newGroup;
   };
@@ -441,6 +504,7 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
         };
       })
     );
+    apiRequest(`/api/groups/${groupId}/members`, { method: 'POST', body: JSON.stringify(member) }).catch(() => {});
     addToast({ type: 'success', title: 'Member Added', message: `${member.name} added to group.` });
   };
 
@@ -460,6 +524,7 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
         };
       })
     );
+    apiRequest(`/api/groups/${groupId}/members`, { method: 'POST', body: JSON.stringify({ members }) }).catch(() => {});
     addToast({ type: 'success', title: 'Bulk Import Successful', message: `Imported ${members.length} members.` });
   };
 
@@ -517,6 +582,26 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       [joinCode]: newSession,
     }));
 
+    apiRequest<Session>('/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify({
+        resourceId: res.id,
+        resourceTitle: res.title,
+        resourceType: res.type,
+        mode,
+        settings,
+      }),
+    })
+      .then(({ ok, data: created }) => {
+        if (ok && created?.joinCode) {
+          setSessions((prev) => ({
+            ...prev,
+            [created.joinCode]: created,
+          }));
+        }
+      })
+      .catch(() => {});
+
     addToast({
       type: 'success',
       title: 'Session Created!',
@@ -558,6 +643,14 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ...prev,
       [cleanCode]: updatedSession,
     }));
+
+    try {
+      getSocket().emit('join-session', {
+        sessionCode: cleanCode,
+        participant: newParticipant,
+        role: 'learner',
+      });
+    } catch {}
 
     return { session: updatedSession, participantId };
   };
@@ -647,6 +740,17 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ...prev,
       [cleanCode]: updatedSession,
     }));
+
+    try {
+      getSocket().emit('submit-answer', {
+        sessionCode: cleanCode,
+        participantId,
+        questionId,
+        selectedOptionIds,
+        textAnswer,
+        timeSpentSeconds: 5,
+      });
+    } catch {}
   };
 
   const advanceSessionQuestion = (joinCode: string) => {
@@ -675,6 +779,10 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ...prev,
       [cleanCode]: updatedSession,
     }));
+
+    try {
+      getSocket().emit('advance-question', { sessionCode: cleanCode });
+    } catch {}
   };
 
   const toggleRevealAnswers = (joinCode: string) => {
@@ -691,6 +799,10 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ...prev,
       [cleanCode]: updated,
     }));
+
+    try {
+      getSocket().emit('reveal-answers', { sessionCode: cleanCode });
+    } catch {}
   };
 
   const toggleLeaderboard = (joinCode: string) => {
@@ -707,6 +819,10 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ...prev,
       [cleanCode]: updated,
     }));
+
+    try {
+      getSocket().emit('show-leaderboard', { sessionCode: cleanCode });
+    } catch {}
   };
 
   const endSession = (joinCode: string): Report | null => {

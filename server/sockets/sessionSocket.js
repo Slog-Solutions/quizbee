@@ -1,80 +1,80 @@
-import { SEED_SESSIONS, SEED_RESOURCES } from '../data/seedData.js';
-
-// Live session state memory for lightning fast socket event routing
-const liveSessions = { ...SEED_SESSIONS };
+import { verifyTokenValue } from '../middleware/auth.js';
+import { liveSessions, gradeAnswer } from '../utils/sessionStore.js';
 
 export const initSessionSocket = (io) => {
+  // Verify JWT if provided in socket handshake auth
+  io.use((socket, next) => {
+    const token = socket.handshake.auth?.token;
+    if (token) {
+      try {
+        socket.user = verifyTokenValue(token);
+      } catch {
+        socket.user = null;
+      }
+    }
+    next();
+  });
+
+  const isHostAuthorized = (socket) => {
+    return socket.user && (socket.user.role === 'admin' || socket.user.role === 'trainer');
+  };
+
   io.on('connection', (socket) => {
     console.log(`\x1b[35m[Socket.io]\x1b[0m Client connected: ${socket.id}`);
 
     // Join room for a session code
     socket.on('join-session', ({ sessionCode, participant, role }) => {
       const code = (sessionCode || '').toUpperCase().trim();
+      if (!code) return;
       const room = `session:${code}`;
       socket.join(room);
       socket.sessionCode = code;
-      socket.participant = participant;
-      socket.userRole = role || 'learner';
+      socket.participantId = participant?.id;
+      socket.userRole = role === 'host' && isHostAuthorized(socket) ? 'host' : 'learner';
 
-      console.log(`\x1b[36m[Socket.io]\x1b[0m ${participant?.name || 'Anonymous'} joined room ${room} as ${role || 'learner'}`);
-
-      // Retrieve or initialize session state
-      let session = liveSessions[code];
+      const session = liveSessions[code];
       if (!session) {
-        session = {
-          id: 'sess_' + Math.random().toString(36).substring(2, 8),
-          joinCode: code,
-          resourceId: 'res_sec_2026',
-          resourceTitle: 'Corporate Cybersecurity & SOC 2 Assessment',
-          resourceType: 'quiz',
-          hostId: 'usr_admin_1',
-          hostName: 'Sarah Jenkins',
-          mode: 'live_instructor',
-          status: 'waiting',
-          currentQuestionIndex: 0,
-          showQuestionAnswers: false,
-          showLeaderboard: false,
-          participants: [],
-        };
-        liveSessions[code] = session;
+        socket.emit('session-error', { error: 'Session not found' });
+        return;
       }
 
-      // If participant is a learner, add to participants list if not present
-      if (role === 'learner' && participant) {
-        const existingIdx = session.participants.findIndex((p) => p.id === participant.id || p.name === participant.name);
-        if (existingIdx >= 0) {
-          session.participants[existingIdx].status = 'active';
-          session.participants[existingIdx].socketId = socket.id;
+      if (!session.participants || Array.isArray(session.participants)) {
+        session.participants = {};
+      }
+
+      // If participant is joining as learner, register/update in unified participants map
+      if (socket.userRole === 'learner' && participant?.id) {
+        const existing = session.participants[participant.id];
+        if (existing) {
+          existing.ready = true;
+          existing.socketId = socket.id;
         } else {
-          session.participants.push({
-            id: participant.id || `p_${Date.now()}`,
-            name: participant.name,
-            avatar: participant.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
+          session.participants[participant.id] = {
+            id: participant.id,
+            name: String(participant.name || 'Participant').slice(0, 60),
+            avatar: participant.avatar || '🐝',
             score: 0,
             streak: 0,
-            correctCount: 0,
-            incorrectCount: 0,
-            totalAnswerTimeMs: 0,
-            status: 'active',
+            accuracyPercent: 0,
+            currentQuestionIndex: session.currentQuestionIndex,
+            answers: {},
+            isFinished: false,
+            ready: true,
             socketId: socket.id,
             joinedAt: new Date().toISOString(),
-          });
+          };
         }
       }
 
-      // Notify the room of updated participant list and session state
       io.to(room).emit('session-updated', session);
-      io.to(room).emit('player-joined', {
-        participant,
-        totalParticipants: session.participants.length,
-        participants: session.participants,
-      });
     });
 
-    // Host starts session
+    // Host starts session (RBAC enforced)
     socket.on('start-session', ({ sessionCode }) => {
+      if (!isHostAuthorized(socket)) {
+        return socket.emit('session-error', { error: '403 Forbidden: Host clearance required' });
+      }
       const code = (sessionCode || socket.sessionCode || '').toUpperCase().trim();
-      const room = `session:${code}`;
       const session = liveSessions[code];
       if (!session) return;
 
@@ -84,133 +84,101 @@ export const initSessionSocket = (io) => {
       session.showLeaderboard = false;
       session.startedAt = new Date().toISOString();
 
-      io.to(room).emit('session-started', {
-        session,
-        currentQuestionIndex: 0,
-      });
-      io.to(room).emit('session-updated', session);
-      console.log(`\x1b[32m[Socket.io]\x1b[0m Session ${code} started by host`);
+      io.to(`session:${code}`).emit('session-updated', session);
     });
 
-    // Learner submits answer
-    socket.on('submit-answer', ({ sessionCode, participantId, questionIndex, answerIndex, timeTakenMs, isCorrect, pointsEarned }) => {
+    // Learner submits answer (server-side graded)
+    socket.on('submit-answer', ({ sessionCode, participantId, questionId, selectedOptionIds = [], textAnswer = '', timeSpentSeconds = 10 }) => {
       const code = (sessionCode || socket.sessionCode || '').toUpperCase().trim();
-      const room = `session:${code}`;
       const session = liveSessions[code];
-      if (!session) return;
+      if (!session || !session.participants) return;
 
-      const player = session.participants.find((p) => p.id === participantId);
-      if (player) {
-        if (isCorrect) {
-          player.score += pointsEarned || 1000;
-          player.streak = (player.streak || 0) + 1;
-          player.correctCount = (player.correctCount || 0) + 1;
-        } else {
-          player.streak = 0;
-          player.incorrectCount = (player.incorrectCount || 0) + 1;
-        }
-        player.totalAnswerTimeMs = (player.totalAnswerTimeMs || 0) + (timeTakenMs || 0);
+      const player = session.participants[participantId];
+      if (!player || player.answers?.[questionId]) return;
 
-        // Sort leaderboard dynamically by score descending
-        session.participants.sort((a, b) => b.score - a.score);
+      const graded = gradeAnswer(session.resourceId, questionId, selectedOptionIds, textAnswer, timeSpentSeconds);
 
-        // Notify room
-        io.to(room).emit('answer-recorded', {
-          participantId,
-          isCorrect,
-          score: player.score,
-          streak: player.streak,
-          participants: session.participants,
-        });
+      player.answers = player.answers || {};
+      player.answers[questionId] = {
+        questionId,
+        selectedOptionIds,
+        textAnswer,
+        isCorrect: graded.isCorrect,
+        pointsEarned: graded.pointsEarned,
+        timeSpentSeconds: Number(timeSpentSeconds) || 10,
+      };
+
+      player.score += graded.pointsEarned;
+      player.streak = graded.isCorrect ? (player.streak || 0) + 1 : 0;
+
+      const answeredCount = Object.keys(player.answers).length;
+      const correctCount = Object.values(player.answers).filter((a) => a.isCorrect).length;
+      player.accuracyPercent = Math.round((correctCount / answeredCount) * 100);
+
+      io.to(`session:${code}`).emit('session-updated', session);
+    });
+
+    // Host reveals answers (RBAC enforced)
+    socket.on('reveal-answers', ({ sessionCode }) => {
+      if (!isHostAuthorized(socket)) {
+        return socket.emit('session-error', { error: '403 Forbidden: Host clearance required' });
       }
-    });
-
-    // Host reveals answers / explanations
-    socket.on('reveal-answers', ({ sessionCode, questionIndex }) => {
       const code = (sessionCode || socket.sessionCode || '').toUpperCase().trim();
-      const room = `session:${code}`;
       const session = liveSessions[code];
       if (!session) return;
 
-      session.showQuestionAnswers = true;
-      io.to(room).emit('answers-revealed', {
-        questionIndex: questionIndex ?? session.currentQuestionIndex,
-        session,
-      });
+      session.showQuestionAnswers = !session.showQuestionAnswers;
+      io.to(`session:${code}`).emit('session-updated', session);
     });
 
-    // Host toggles or shows leaderboard
-    socket.on('show-leaderboard', ({ sessionCode, show }) => {
+    // Host toggles leaderboard (RBAC enforced)
+    socket.on('show-leaderboard', ({ sessionCode }) => {
+      if (!isHostAuthorized(socket)) {
+        return socket.emit('session-error', { error: '403 Forbidden: Host clearance required' });
+      }
       const code = (sessionCode || socket.sessionCode || '').toUpperCase().trim();
-      const room = `session:${code}`;
       const session = liveSessions[code];
       if (!session) return;
 
-      session.showLeaderboard = show !== undefined ? show : true;
-      session.participants.sort((a, b) => b.score - a.score);
-
-      io.to(room).emit('leaderboard-updated', {
-        leaderboard: session.participants.slice(0, 10),
-        session,
-      });
+      session.showLeaderboard = !session.showLeaderboard;
+      io.to(`session:${code}`).emit('session-updated', session);
     });
 
-    // Host advances to next question
-    socket.on('advance-question', ({ sessionCode, nextIndex }) => {
+    // Host advances to next question (RBAC enforced)
+    socket.on('advance-question', ({ sessionCode }) => {
+      if (!isHostAuthorized(socket)) {
+        return socket.emit('session-error', { error: '403 Forbidden: Host clearance required' });
+      }
       const code = (sessionCode || socket.sessionCode || '').toUpperCase().trim();
-      const room = `session:${code}`;
       const session = liveSessions[code];
       if (!session) return;
 
-      session.currentQuestionIndex = nextIndex;
+      session.status = 'in_progress';
+      session.currentQuestionIndex += 1;
       session.showQuestionAnswers = false;
       session.showLeaderboard = false;
 
-      io.to(room).emit('question-advanced', {
-        questionIndex: nextIndex,
-        session,
-      });
+      io.to(`session:${code}`).emit('session-updated', session);
     });
 
-    // Host ends session
+    // Host ends session (RBAC enforced)
     socket.on('end-session', ({ sessionCode }) => {
+      if (!isHostAuthorized(socket)) {
+        return socket.emit('session-error', { error: '403 Forbidden: Host clearance required' });
+      }
       const code = (sessionCode || socket.sessionCode || '').toUpperCase().trim();
-      const room = `session:${code}`;
       const session = liveSessions[code];
       if (!session) return;
 
       session.status = 'completed';
-      session.completedAt = new Date().toISOString();
-      session.participants.sort((a, b) => b.score - a.score);
+      session.endedAt = new Date().toISOString();
 
-      const podium = session.participants.slice(0, 3);
-
-      io.to(room).emit('session-ended', {
-        session,
-        podium,
-        finalLeaderboard: session.participants,
-      });
-      console.log(`\x1b[33m[Socket.io]\x1b[0m Session ${code} completed`);
+      io.to(`session:${code}`).emit('session-updated', session);
+      io.to(`session:${code}`).emit('session-ended', { session });
     });
 
-    // Handle participant disconnect
     socket.on('disconnect', () => {
       console.log(`\x1b[90m[Socket.io]\x1b[0m Client disconnected: ${socket.id}`);
-      if (socket.sessionCode && socket.participant) {
-        const session = liveSessions[socket.sessionCode];
-        if (session) {
-          const player = session.participants.find((p) => p.socketId === socket.id);
-          if (player) {
-            player.status = 'disconnected';
-            io.to(`session:${socket.sessionCode}`).emit('player-left', {
-              participantId: player.id,
-              name: player.name,
-              totalParticipants: session.participants.filter((p) => p.status === 'active').length,
-            });
-          }
-        }
-      }
     });
   });
 };
-

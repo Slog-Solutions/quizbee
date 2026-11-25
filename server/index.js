@@ -1,6 +1,8 @@
 import http from 'http';
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
 import { Server as SocketIOServer } from 'socket.io';
 import { connectDB, getDbStatus } from './config/db.js';
@@ -13,6 +15,7 @@ import groupRoutes from './routes/groupRoutes.js';
 import sessionRoutes from './routes/sessionRoutes.js';
 import reportRoutes from './routes/reportRoutes.js';
 import aiRoutes from './routes/aiRoutes.js';
+import auditRoutes from './routes/auditRoutes.js';
 
 // Import Socket Controller
 import { initSessionSocket } from './sockets/sessionSocket.js';
@@ -23,11 +26,21 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 5000;
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
+const ALLOWED_ORIGINS = [CLIENT_URL, 'http://localhost:3000', 'http://localhost:5173', 'http://127.0.0.1:3000', 'http://127.0.0.1:5173'];
 
-// Enable CORS for frontend Vite client & API consumers
+// Security HTTP headers
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+
+// Restricted CORS (no wildcard '*' with credentials)
 app.use(
   cors({
-    origin: [CLIENT_URL, 'http://localhost:5173', 'http://127.0.0.1:3000', 'http://127.0.0.1:5173', '*'],
+    origin: (origin, callback) => {
+      if (!origin || ALLOWED_ORIGINS.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error('CORS policy: Origin not allowed'));
+      }
+    },
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
     credentials: true,
   })
@@ -35,6 +48,15 @@ app.use(
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// Rate limiter for authentication endpoints (brute-force protection)
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 50,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too Many Requests', message: 'Too many authentication attempts. Please try again later.' },
+});
 
 // Request logging in development
 app.use((req, res, next) => {
@@ -67,6 +89,8 @@ app.get('/api/health', (req, res) => {
 });
 
 // Mount MERN REST API routes
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
 app.use('/api/auth', authRoutes);
 app.use('/api/resources', resourceRoutes);
 app.use('/api/courses', courseRoutes);
@@ -74,6 +98,7 @@ app.use('/api/groups', groupRoutes);
 app.use('/api/sessions', sessionRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/ai', aiRoutes);
+app.use('/api/audit', auditRoutes);
 
 // 404 Route handler for unrecognized API routes
 app.use('/api', (req, res) => {
@@ -83,14 +108,15 @@ app.use('/api', (req, res) => {
     availableEndpoints: [
       '/api/health',
       '/api/auth/login',
+      '/api/auth/register',
       '/api/auth/me',
       '/api/resources',
       '/api/courses',
       '/api/groups',
       '/api/sessions',
       '/api/reports',
-      '/api/reports/csv/:reportId',
       '/api/ai/generate',
+      '/api/audit',
     ],
   });
 });
@@ -100,7 +126,7 @@ app.use((err, req, res, next) => {
   console.error('\x1b[31m[API Error]\x1b[0m', err);
   res.status(500).json({
     error: 'Internal Server Error',
-    message: err.message,
+    message: process.env.NODE_ENV === 'production' ? 'An unexpected error occurred' : err.message,
   });
 });
 
@@ -108,8 +134,9 @@ app.use((err, req, res, next) => {
 const server = http.createServer(app);
 const io = new SocketIOServer(server, {
   cors: {
-    origin: '*',
+    origin: ALLOWED_ORIGINS,
     methods: ['GET', 'POST'],
+    credentials: true,
   },
 });
 

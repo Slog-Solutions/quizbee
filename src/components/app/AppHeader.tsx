@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
-import { RoleSwitcher } from '../common/RoleSwitcher';
 import {
   Menu,
   Radio,
@@ -10,6 +9,7 @@ import {
   Sparkles,
   RotateCcw,
   Hash,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface AppHeaderProps {
@@ -19,7 +19,7 @@ interface AppHeaderProps {
 }
 
 export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleSidebar, title, subtitle }) => {
-  const { resetDemoData } = useQuizbee();
+  const { resetDemoData, currentUser } = useQuizbee();
   const [quickCode, setQuickCode] = useState('');
   const navigate = useNavigate();
 
@@ -88,8 +88,14 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleSidebar, title, su
           </div>
         </form>
 
-        {/* Role Switcher */}
-        <RoleSwitcher />
+        {/* Active RBAC Role Badge (Replaces unauthenticated RoleSwitcher) */}
+        <div
+          className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-[#FFF8F4] border border-[#E8DDE4] text-[#3D172D]"
+          title="Authenticated RBAC Role"
+        >
+          <ShieldCheck className="w-3.5 h-3.5 text-[#FF319F]" />
+          <span className="capitalize">{currentUser?.role || 'guest'}</span>
+        </div>
 
         {/* AI Studio Shortcut */}
         <Link

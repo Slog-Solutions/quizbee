@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { soundManager } from '../../utils/audio';
+import { getSocket } from '../../utils/socket';
 import {
   Volume2,
   VolumeX,
@@ -34,6 +35,17 @@ export const PlayRoomPage: React.FC = () => {
   const [feedback, setFeedback] = useState<{ isCorrect: boolean; points: number } | null>(null);
   const [muted, setMuted] = useState(soundManager.getMuted());
   const [localQuestionIndex, setLocalQuestionIndex] = useState(session?.currentQuestionIndex || 0);
+
+  // Join Socket.io learner room on mount
+  useEffect(() => {
+    try {
+      getSocket().emit('join-session', {
+        sessionCode: cleanCode,
+        participant: participant || { id: participantId, name: 'Participant' },
+        role: 'learner',
+      });
+    } catch {}
+  }, [cleanCode, participantId]);
 
   // Sync when host changes question
   useEffect(() => {

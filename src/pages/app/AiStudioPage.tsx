@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { Question, ResourceType } from '../../types';
+import { apiRequest } from '../../utils/api';
 import { AppHeader } from '../../components/app/AppHeader';
 import { Sidebar } from '../../components/app/Sidebar';
 import {
@@ -57,20 +58,80 @@ export const AiStudioPage: React.FC = () => {
     }
   };
 
-  const handleGenerate = () => {
+  const handleGenerate = async () => {
     setIsGenerating(true);
     setGenerationStep(1);
 
-    setTimeout(() => {
-      setGenerationStep(2);
-    }, 800);
+    const topicInput =
+      sourceType === 'pasted'
+        ? pastedText.slice(0, 120) || promptText
+        : sourceType === 'url'
+        ? webUrl
+        : sourceType === 'document'
+        ? uploadedFileName || promptText
+        : promptText;
 
-    setTimeout(() => {
+    setTimeout(() => setGenerationStep(2), 400);
+
+    try {
+      const { ok, data } = await apiRequest<{
+        success?: boolean;
+        resource?: {
+          questions?: Array<{
+            id: string;
+            question: string;
+            options: string[];
+            correctAnswer: number;
+            timeLimit: number;
+            points: number;
+            explanation: string;
+          }>;
+        };
+      }>('/api/ai/generate', {
+        method: 'POST',
+        body: JSON.stringify({
+          topic: topicInput,
+          sourceType,
+          content: pastedText,
+          questionCount,
+          difficulty: difficulty.toLowerCase(),
+          activityType: outputType,
+        }),
+      });
+
       setGenerationStep(3);
-    }, 1600);
 
+      if (ok && data?.resource?.questions?.length) {
+        const mapped: Question[] = data.resource.questions.map((q, idx) => ({
+          id: q.id || `gen_q_${idx + 1}`,
+          type: 'multiple_choice',
+          prompt: q.question,
+          points: q.points || 100,
+          timeLimitSeconds: q.timeLimit || 30,
+          explanation: includeExplanations ? q.explanation : undefined,
+          options: q.options.map((optText, oIdx) => ({
+            id: `g_opt_${idx}_${oIdx}`,
+            text: optText,
+            isCorrect: oIdx === q.correctAnswer,
+          })),
+        }));
+
+        setGeneratedQuestions(mapped);
+        setIsGenerating(false);
+        setGenerationStep(0);
+        addToast({
+          type: 'success',
+          title: 'Content Generated via AI Backend!',
+          message: `${mapped.length} calibrated questions generated from your source.`,
+        });
+        return;
+      }
+    } catch {
+      // Fallback to local template if backend is unreachable
+    }
+
+    // Local fallback
     setTimeout(() => {
-      // Mock generated questions based on topic
       const count = questionCount;
       const sampleGenerated: Question[] = [
         {
@@ -115,7 +176,6 @@ export const AiStudioPage: React.FC = () => {
         },
       ];
 
-      // If more questions requested, add matching / slide
       if (count > 3) {
         sampleGenerated.push({
           id: 'gen_q4',
@@ -136,7 +196,7 @@ export const AiStudioPage: React.FC = () => {
         title: 'Content Generated!',
         message: `${sampleGenerated.length} calibrated questions generated from your source.`,
       });
-    }, 2400);
+    }, 800);
   };
 
   const handleRegenerateQuestion = (qId: string) => {

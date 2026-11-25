@@ -25,6 +25,16 @@ router.get('/:id', authenticateToken, requireRoles('admin', 'trainer', 'manager'
   return res.json(report);
 });
 
+// Helper to prevent CSV/Spreadsheet Formula Injection (=, +, -, @, \t, \r)
+const sanitizeCsvCell = (value) => {
+  const str = String(value ?? '');
+  const escaped = str.replace(/"/g, '""');
+  if (/^[=+\-@\t\r]/.test(escaped)) {
+    return `"'${escaped}"`;
+  }
+  return `"${escaped}"`;
+};
+
 // GET /api/reports/:id/csv & /api/reports/csv/:id (Real downloadable CSV file response - RBAC: Admin, Trainer, Manager)
 const exportCsv = (req, res) => {
   const report = inMemoryReports.find((r) => r.id === req.params.id || r.sessionId === req.params.id);
@@ -32,18 +42,18 @@ const exportCsv = (req, res) => {
 
   const headers = ['Learner Name', 'Corporate Email', 'Score', 'Accuracy (%)', 'Status', 'Completed Timestamp'];
   const rows = report.participants.map((p) => [
-    `"${p.name.replace(/"/g, '""')}"`,
-    `"${p.email.replace(/"/g, '""')}"`,
+    sanitizeCsvCell(p.name),
+    sanitizeCsvCell(p.email),
     p.score,
     `${p.accuracyPercent}%`,
-    p.status,
-    p.completedAt ? `"${p.completedAt}"` : '"N/A"',
+    sanitizeCsvCell(p.status),
+    p.completedAt ? sanitizeCsvCell(p.completedAt) : '"N/A"',
   ]);
 
   const csvContent = [
-    `"Quizbee Enterprise Verified Outcome Report: ${report.resourceTitle.replace(/"/g, '""')}"`,
+    sanitizeCsvCell(`Quizbee Enterprise Verified Outcome Report: ${report.resourceTitle}`),
     `"Generated: ${new Date().toISOString()}"`,
-    `"Session ID: ${report.sessionId}"`,
+    sanitizeCsvCell(`Session ID: ${report.sessionId}`),
     `"Total Participants: ${report.totalParticipants} | Completion: ${report.completionRate}% | Avg Accuracy: ${report.averageScorePercent}%"`,
     '',
     headers.join(','),

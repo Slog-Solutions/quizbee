@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { soundManager } from '../../utils/audio';
+import { getSocket } from '../../utils/socket';
 import {
   Users,
   Play,
@@ -34,6 +35,14 @@ export const HostRoomPage: React.FC = () => {
   const [muted, setMuted] = useState(false);
   const [timeLeft, setTimeLeft] = useState<number>(30);
   const [showQrModal, setShowQrModal] = useState(false);
+
+  // Join Socket.io host room on mount
+  useEffect(() => {
+    const code = (sessionId || 'QUIZ88').toUpperCase();
+    try {
+      getSocket().emit('join-session', { sessionCode: code, role: 'host' });
+    } catch {}
+  }, [sessionId]);
 
   // If no session found, redirect or fallback
   useEffect(() => {

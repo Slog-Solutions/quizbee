@@ -1,6 +1,17 @@
 import jwt from 'jsonwebtoken';
+import { recordAuditEvent } from '../utils/auditStore.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'quizbee_super_secure_jwt_secret_token_2026';
+const getJwtSecret = () => {
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('FATAL: JWT_SECRET environment variable must be set in production.');
+  }
+  return 'quizbee_dev_only_secret_do_not_use_in_prod';
+};
+
+export const verifyTokenValue = (token) => {
+  return jwt.verify(token, getJwtSecret());
+};
 
 /**
  * Middleware: Verify Bearer JWT token from Authorization header
@@ -17,7 +28,7 @@ export const authenticateToken = (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = verifyTokenValue(token);
     req.user = decoded; // { id, email, role, organizationId, name }
     next();
   } catch (err) {
@@ -44,6 +55,14 @@ export const requireRoles = (...allowedRoles) => {
     const userRole = req.user.role;
     if (!allowedRoles.includes(userRole)) {
       console.warn(`\x1b[31m[RBAC Denied]\x1b[0m User ${req.user.email} (Role: ${userRole}) attempted accessing route requiring: [${allowedRoles.join(', ')}]`);
+      recordAuditEvent({
+        event: 'RBAC Access Denied',
+        details: `${req.user.email} (${userRole}) blocked from ${req.method} ${req.originalUrl}`,
+        actor: req.user.email,
+        actorRole: userRole,
+        status: 'warning',
+        ip: req.ip || 'unknown',
+      });
       return res.status(403).json({
         error: 'Access Denied: Insufficient Role Permissions',
         message: `Your account role (${userRole}) is not authorized to access this resource. Required role(s): [${allowedRoles.join(', ')}]`,
@@ -69,7 +88,7 @@ export const generateToken = (user) => {
       organizationId: user.organizationId || 'org_acme',
       organizationName: user.organizationName || 'Acme Technologies Inc.',
     },
-    JWT_SECRET,
+    getJwtSecret(),
     { expiresIn: '24h' }
   );
 };

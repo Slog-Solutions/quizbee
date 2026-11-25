@@ -1,12 +1,10 @@
 import express from 'express';
 import { Session } from '../models/Session.js';
-import { Report } from '../models/Report.js';
-import { SEED_SESSIONS, SEED_RESOURCES } from '../data/seedData.js';
 import { getDbStatus } from '../config/db.js';
 import { authenticateToken, requireRoles } from '../middleware/auth.js';
+import { liveSessions, gradeAnswer } from '../utils/sessionStore.js';
 
 const router = express.Router();
-let inMemorySessions = { ...SEED_SESSIONS };
 
 const generateJoinCode = () => {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -17,22 +15,22 @@ const generateJoinCode = () => {
   return code;
 };
 
-// GET /api/sessions
-router.get('/', (req, res) => {
-  return res.json(Object.values(inMemorySessions));
+// GET /api/sessions (RBAC: Admin, Trainer, Manager)
+router.get('/', authenticateToken, requireRoles('admin', 'trainer', 'manager'), (req, res) => {
+  return res.json(Object.values(liveSessions));
 });
 
-// GET /api/sessions/:code
+// GET /api/sessions/:code (Public participant lookup by join code)
 router.get('/:code', (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
-  const session = inMemorySessions[clean] || Object.values(inMemorySessions).find((s) => s.id === req.params.code);
+  const session = liveSessions[clean] || Object.values(liveSessions).find((s) => s.id === req.params.code);
   if (!session) return res.status(404).json({ error: 'Session not found' });
   return res.json(session);
 });
 
 // POST /api/sessions (Create session - RBAC: Admin & Trainer only)
 router.post('/', authenticateToken, requireRoles('admin', 'trainer'), async (req, res) => {
-  const { resourceId, mode, settings, hostId, hostName, resourceTitle } = req.body;
+  const { resourceId, mode, settings, resourceTitle, resourceType } = req.body;
   const joinCode = generateJoinCode();
 
   const newSession = {
@@ -40,9 +38,9 @@ router.post('/', authenticateToken, requireRoles('admin', 'trainer'), async (req
     joinCode,
     resourceId: resourceId || 'res_sec_2026',
     resourceTitle: resourceTitle || 'SOC 2 Type II Cybersecurity Fundamentals',
-    resourceType: 'quiz',
-    hostId: hostId || 'usr_admin_1',
-    hostName: hostName || 'Sarah Jenkins',
+    resourceType: resourceType || 'quiz',
+    hostId: req.user.id,
+    hostName: req.user.name,
     mode: mode || 'live_instructor',
     status: 'waiting',
     currentQuestionIndex: 0,
@@ -59,7 +57,7 @@ router.post('/', authenticateToken, requireRoles('admin', 'trainer'), async (req
     createdAt: new Date().toISOString(),
   };
 
-  inMemorySessions[joinCode] = newSession;
+  liveSessions[joinCode] = newSession;
 
   if (getDbStatus()) {
     try {
@@ -70,10 +68,10 @@ router.post('/', authenticateToken, requireRoles('admin', 'trainer'), async (req
   return res.status(201).json(newSession);
 });
 
-// POST /api/sessions/:code/join
+// POST /api/sessions/:code/join (Participant join via PIN)
 router.post('/:code/join', async (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
-  const session = inMemorySessions[clean];
+  const session = liveSessions[clean];
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
   const { name, avatar, email } = req.body;
@@ -81,7 +79,7 @@ router.post('/:code/join', async (req, res) => {
 
   const participant = {
     id: participantId,
-    name: name || 'Participant',
+    name: String(name || 'Participant').slice(0, 60),
     avatar: avatar || '🚀',
     email: email || `${(name || 'user').toLowerCase().replace(/\s+/g, '.')}@acmecloud.internal`,
     score: 0,
@@ -105,27 +103,34 @@ router.post('/:code/join', async (req, res) => {
   return res.json({ success: true, session, participantId, participant });
 });
 
-// POST /api/sessions/:code/answer
+// POST /api/sessions/:code/answer (Server-side graded answer submission)
 router.post('/:code/answer', async (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
-  const session = inMemorySessions[clean];
+  const session = liveSessions[clean];
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
-  const { participantId, questionId, selectedOptionIds, textAnswer, isCorrect, pointsEarned } = req.body;
+  const { participantId, questionId, selectedOptionIds = [], textAnswer = '', timeSpentSeconds = 10 } = req.body;
   const participant = session.participants[participantId];
   if (!participant) return res.status(404).json({ error: 'Participant not in session' });
+
+  // Prevent duplicate submission for the same question
+  if (participant.answers[questionId]) {
+    return res.status(409).json({ error: 'Answer already submitted for this question', participant, session });
+  }
+
+  const graded = gradeAnswer(session.resourceId, questionId, selectedOptionIds, textAnswer, timeSpentSeconds);
 
   participant.answers[questionId] = {
     questionId,
     selectedOptionIds,
     textAnswer,
-    isCorrect: Boolean(isCorrect),
-    pointsEarned: pointsEarned || 0,
-    timeSpentSeconds: 8,
+    isCorrect: graded.isCorrect,
+    pointsEarned: graded.pointsEarned,
+    timeSpentSeconds: Number(timeSpentSeconds) || 10,
   };
 
-  participant.score += pointsEarned || 0;
-  if (isCorrect) {
+  participant.score += graded.pointsEarned;
+  if (graded.isCorrect) {
     participant.streak += 1;
   } else {
     participant.streak = 0;
@@ -135,13 +140,13 @@ router.post('/:code/answer', async (req, res) => {
   const correctCount = Object.values(participant.answers).filter((a) => a.isCorrect).length;
   participant.accuracyPercent = Math.round((correctCount / answeredCount) * 100);
 
-  return res.json({ success: true, participant, session });
+  return res.json({ success: true, isCorrect: graded.isCorrect, pointsEarned: graded.pointsEarned, participant, session });
 });
 
-// POST /api/sessions/:code/advance
-router.post('/:code/advance', (req, res) => {
+// POST /api/sessions/:code/advance (RBAC: Admin & Trainer only)
+router.post('/:code/advance', authenticateToken, requireRoles('admin', 'trainer'), (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
-  const session = inMemorySessions[clean];
+  const session = liveSessions[clean];
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
   session.status = 'in_progress';
@@ -152,20 +157,20 @@ router.post('/:code/advance', (req, res) => {
   return res.json({ success: true, session });
 });
 
-// POST /api/sessions/:code/reveal
-router.post('/:code/reveal', (req, res) => {
+// POST /api/sessions/:code/reveal (RBAC: Admin & Trainer only)
+router.post('/:code/reveal', authenticateToken, requireRoles('admin', 'trainer'), (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
-  const session = inMemorySessions[clean];
+  const session = liveSessions[clean];
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
   session.showQuestionAnswers = !session.showQuestionAnswers;
   return res.json({ success: true, session });
 });
 
-// POST /api/sessions/:code/end
-router.post('/:code/end', (req, res) => {
+// POST /api/sessions/:code/end (RBAC: Admin & Trainer only)
+router.post('/:code/end', authenticateToken, requireRoles('admin', 'trainer'), (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
-  const session = inMemorySessions[clean];
+  const session = liveSessions[clean];
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
   session.status = 'completed';
@@ -175,4 +180,3 @@ router.post('/:code/end', (req, res) => {
 });
 
 export default router;
-

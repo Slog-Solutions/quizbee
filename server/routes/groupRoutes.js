@@ -2,12 +2,14 @@ import express from 'express';
 import { Group } from '../models/Group.js';
 import { SEED_GROUPS } from '../data/seedData.js';
 import { getDbStatus } from '../config/db.js';
+import { authenticateToken, requireRoles } from '../middleware/auth.js';
+import { recordAuditEvent } from '../utils/auditStore.js';
 
 const router = express.Router();
 let inMemoryGroups = [...SEED_GROUPS];
 
-// GET /api/groups
-router.get('/', async (req, res) => {
+// GET /api/groups (RBAC: Admin, Trainer, Manager)
+router.get('/', authenticateToken, requireRoles('admin', 'trainer', 'manager'), async (req, res) => {
   if (getDbStatus()) {
     try {
       const dbGroups = await Group.find();
@@ -17,15 +19,15 @@ router.get('/', async (req, res) => {
   return res.json(inMemoryGroups);
 });
 
-// GET /api/groups/:id
-router.get('/:id', async (req, res) => {
+// GET /api/groups/:id (RBAC: Admin, Trainer, Manager)
+router.get('/:id', authenticateToken, requireRoles('admin', 'trainer', 'manager'), async (req, res) => {
   const group = inMemoryGroups.find((g) => g.id === req.params.id);
   if (!group) return res.status(404).json({ error: 'Group not found' });
   return res.json(group);
 });
 
-// POST /api/groups
-router.post('/', async (req, res) => {
+// POST /api/groups (RBAC: Admin, Trainer, Manager)
+router.post('/', authenticateToken, requireRoles('admin', 'trainer', 'manager'), async (req, res) => {
   const newGroup = {
     ...req.body,
     id: 'grp_' + Math.random().toString(36).substring(2, 9),
@@ -45,8 +47,8 @@ router.post('/', async (req, res) => {
   return res.status(201).json(newGroup);
 });
 
-// POST /api/groups/:id/members (Single or bulk import)
-router.post('/:id/members', async (req, res) => {
+// POST /api/groups/:id/members (Single or bulk import - RBAC: Admin, Trainer, Manager)
+router.post('/:id/members', authenticateToken, requireRoles('admin', 'trainer', 'manager'), async (req, res) => {
   const group = inMemoryGroups.find((g) => g.id === req.params.id);
   if (!group) return res.status(404).json({ error: 'Group not found' });
 
@@ -77,5 +79,27 @@ router.post('/:id/members', async (req, res) => {
   return res.json({ success: true, count: newMembers.length, group });
 });
 
-export default router;
+// POST /api/groups/:id/assign (Assign learning activity to team - RBAC: Admin, Manager)
+router.post('/:id/assign', authenticateToken, requireRoles('admin', 'manager'), async (req, res) => {
+  const { resourceId, resourceTitle, dueDate } = req.body;
+  const group = inMemoryGroups.find((g) => g.id === req.params.id) || inMemoryGroups[0];
 
+  recordAuditEvent({
+    event: 'Team Activity Assigned',
+    details: `${req.user.name} assigned "${resourceTitle || resourceId}" to ${group?.name || 'Department'} (Due: ${dueDate || 'N/A'})`,
+    actor: req.user.email,
+    actorRole: req.user.role,
+    status: 'success',
+    ip: req.ip || 'unknown',
+  });
+
+  return res.json({
+    success: true,
+    groupId: group?.id,
+    resourceId,
+    dueDate,
+    assignedCount: group?.memberCount || 0,
+  });
+});
+
+export default router;

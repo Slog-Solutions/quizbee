@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Logo } from './Logo';
-import { RoleSwitcher } from './RoleSwitcher';
+import { useQuizbee } from '../../context/QuizbeeContext';
 import {
   ChevronDown,
   Menu,
@@ -24,6 +24,17 @@ export const Navbar: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickCode, setQuickCode] = useState('');
   const navigate = useNavigate();
+  const { isAuthenticated, currentUser } = useQuizbee();
+
+  const portalPath = !isAuthenticated
+    ? '/login'
+    : currentUser?.role === 'admin'
+    ? '/admin'
+    : currentUser?.role === 'trainer'
+    ? '/app'
+    : currentUser?.role === 'manager'
+    ? '/manager'
+    : '/learn';
 
   const handleQuickJoin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -233,17 +244,12 @@ export const Navbar: React.FC = () => {
               </div>
             </form>
 
-            {/* Persona Role Switcher */}
-            <div className="hidden sm:block">
-              <RoleSwitcher />
-            </div>
-
-            {/* Go to Workspace */}
+            {/* Sign In / Role Portal */}
             <Link
-              to="/app"
+              to={portalPath}
               className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold text-[#3D172D] bg-[#FFC48A]/40 border border-[#FFC48A] hover:bg-[#FFC48A] transition-colors"
             >
-              <span>Workspace</span>
+              <span>{isAuthenticated ? `${currentUser?.role?.toUpperCase()} Portal` : 'Sign In'}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
 
@@ -286,7 +292,14 @@ export const Navbar: React.FC = () => {
           </form>
 
           <div className="sm:hidden py-1">
-            <RoleSwitcher />
+            <Link
+              to={portalPath}
+              onClick={() => setMobileMenuOpen(false)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#3D172D] bg-[#FFC48A]/40 border border-[#FFC48A]"
+            >
+              <span>{isAuthenticated ? `${currentUser?.role?.toUpperCase()} Portal` : 'Sign In'}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
           </div>
 
           <div className="space-y-1 pt-2 border-t border-[#F5EFF2]">

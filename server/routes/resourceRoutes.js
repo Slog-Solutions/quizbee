@@ -3,6 +3,7 @@ import { Resource } from '../models/Resource.js';
 import { SEED_RESOURCES } from '../data/seedData.js';
 import { getDbStatus } from '../config/db.js';
 import { authenticateToken, requireRoles } from '../middleware/auth.js';
+import { registerResourceInStore } from '../utils/sessionStore.js';
 
 const router = express.Router();
 let inMemoryResources = [...SEED_RESOURCES];
@@ -37,6 +38,7 @@ router.post('/', authenticateToken, requireRoles('admin', 'trainer'), async (req
   };
 
   inMemoryResources.unshift(newResource);
+  registerResourceInStore(newResource);
 
   if (getDbStatus()) {
     try {
@@ -57,6 +59,7 @@ router.put('/:id', authenticateToken, requireRoles('admin', 'trainer'), async (r
     ...req.body,
     updatedAt: new Date().toISOString(),
   };
+  registerResourceInStore(inMemoryResources[idx]);
 
   if (getDbStatus()) {
     try {
