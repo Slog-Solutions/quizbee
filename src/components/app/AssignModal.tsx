@@ -35,8 +35,8 @@ export const AssignModal: React.FC<AssignModalProps> = ({ isOpen, onClose, resou
 
   if (!isOpen) return null;
 
-  const handleLaunch = () => {
-    const session = createSession(resource.id, mode, {
+  const handleLaunch = async () => {
+    const session = await createSession(resource.id, mode, {
       shuffleQuestions,
       shuffleOptions,
       passPercentRequired: passingScore,

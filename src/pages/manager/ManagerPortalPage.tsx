@@ -137,8 +137,8 @@ export const ManagerPortalPage: React.FC = () => {
     ]);
 
     const csvContent = [
-      sanitizeCsv(`Quizbee Department Manager Compliance Audit - ${currentUser.department || 'Engineering'}`),
-      sanitizeCsv(`Manager: ${currentUser.name}`),
+      sanitizeCsv(`Quizbee Department Manager Compliance Audit - ${currentUser?.department || 'Engineering'}`),
+      sanitizeCsv(`Manager: ${currentUser?.name || 'Manager'}`),
       `"Generated: ${new Date().toISOString()}"`,
       '',
       headers.join(','),
@@ -172,7 +172,7 @@ export const ManagerPortalPage: React.FC = () => {
       ? 'Department Assigned Modules'
       : currentSection === 'reports'
       ? 'Department Compliance Audits'
-      : `${currentUser.department || 'Department'} Team Oversight`;
+      : `${currentUser?.department || 'Department'} Team Oversight`;
 
   const headerSubtitle =
     currentSection === 'assignments'
@@ -192,7 +192,7 @@ export const ManagerPortalPage: React.FC = () => {
               <span>Team Oversight & Compliance Management</span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-black tracking-tight">
-              {currentUser.department || 'Engineering'} Department Dashboard
+              {currentUser?.department || 'Engineering'} Department Dashboard
             </h2>
             <p className="text-xs sm:text-sm text-[#E8DDE4] max-w-2xl">
               Track direct reports completion rates, assign required training tracks with deadlines,
@@ -435,7 +435,7 @@ export const ManagerPortalPage: React.FC = () => {
               <div>
                 <h2 className="text-lg font-black text-[#3D172D]">SOC 2 & Department Compliance Audit</h2>
                 <p className="text-xs text-[#756873]">
-                  Download audit-verified spreadsheet reports scoped strictly to {currentUser.department || 'your department'}.
+                  Download audit-verified spreadsheet reports scoped strictly to {currentUser?.department || 'your department'}.
                 </p>
               </div>
               <button

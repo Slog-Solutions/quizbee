@@ -39,11 +39,11 @@ export const GroupsPage: React.FC = () => {
   const [parsedRows, setParsedRows] = useState<{ name: string; email: string; role: string; valid: boolean; error?: string }[]>([]);
   const [hasValidated, setHasValidated] = useState(false);
 
-  const handleCreateGroup = (e: React.FormEvent) => {
+  const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!groupName.trim()) return;
 
-    const newGrp = addGroup({
+    const newGrp = await addGroup({
       name: groupName.trim(),
       code: groupName.substring(0, 4).toUpperCase() + '-26',
       department,
@@ -54,7 +54,9 @@ export const GroupsPage: React.FC = () => {
     setCreateGroupOpen(false);
     setGroupName('');
     setDescription('');
-    navigate(`/trainer/groups/${newGrp.id}`);
+    if (newGrp) {
+      navigate(`/trainer/groups/${newGrp.id}`);
+    }
   };
 
   const handleValidateCsv = () => {

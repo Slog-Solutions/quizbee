@@ -1,32 +1,11 @@
 import express from 'express';
-import { Report } from '../models/Report.js';
-import { SEED_REPORTS } from '../data/seedData.js';
-import { getDbStatus } from '../config/db.js';
+import { reportRepo } from '../repositories/reportRepo.js';
 import { authenticateToken, requireRoles } from '../middleware/auth.js';
 
 const router = express.Router();
-let inMemoryReports = [...SEED_REPORTS];
-
-// GET /api/reports (RBAC: Admin, Trainer, Manager)
-router.get('/', authenticateToken, requireRoles('admin', 'trainer', 'manager'), async (req, res) => {
-  if (getDbStatus()) {
-    try {
-      const dbReports = await Report.find();
-      if (dbReports.length > 0) return res.json(dbReports);
-    } catch {}
-  }
-  return res.json(inMemoryReports);
-});
-
-// GET /api/reports/:id (RBAC: Admin, Trainer, Manager)
-router.get('/:id', authenticateToken, requireRoles('admin', 'trainer', 'manager'), async (req, res) => {
-  const report = inMemoryReports.find((r) => r.id === req.params.id || r.sessionId === req.params.id);
-  if (!report) return res.status(404).json({ error: 'Report not found' });
-  return res.json(report);
-});
 
 // Helper to prevent CSV/Spreadsheet Formula Injection (=, +, -, @, \t, \r)
-const sanitizeCsvCell = (value) => {
+export const sanitizeCsvCell = (value) => {
   const str = String(value ?? '');
   const escaped = str.replace(/"/g, '""');
   if (/^[=+\-@\t\r]/.test(escaped)) {
@@ -35,13 +14,23 @@ const sanitizeCsvCell = (value) => {
   return `"${escaped}"`;
 };
 
-// GET /api/reports/:id/csv & /api/reports/csv/:id (Real downloadable CSV file response - RBAC: Admin, Trainer, Manager)
-const exportCsv = (req, res) => {
-  const report = inMemoryReports.find((r) => r.id === req.params.id || r.sessionId === req.params.id);
+router.get('/', authenticateToken, requireRoles('admin', 'trainer', 'manager', 'teacher', 'school_admin', 'district_admin'), async (req, res) => {
+  const reports = await reportRepo.findAll();
+  return res.json(reports);
+});
+
+router.get('/:id', authenticateToken, requireRoles('admin', 'trainer', 'manager', 'teacher', 'school_admin', 'district_admin'), async (req, res) => {
+  const report = await reportRepo.findByIdOrSessionId(req.params.id);
+  if (!report) return res.status(404).json({ error: 'Report not found' });
+  return res.json(report);
+});
+
+const exportCsv = async (req, res) => {
+  const report = await reportRepo.findByIdOrSessionId(req.params.id);
   if (!report) return res.status(404).send('Report not found');
 
   const headers = ['Learner Name', 'Corporate Email', 'Score', 'Accuracy (%)', 'Status', 'Completed Timestamp'];
-  const rows = report.participants.map((p) => [
+  const rows = (report.participants || []).map((p) => [
     sanitizeCsvCell(p.name),
     sanitizeCsvCell(p.email),
     p.score,
@@ -65,7 +54,7 @@ const exportCsv = (req, res) => {
   return res.send(csvContent);
 };
 
-router.get('/:id/csv', authenticateToken, requireRoles('admin', 'trainer', 'manager'), exportCsv);
-router.get('/csv/:id', authenticateToken, requireRoles('admin', 'trainer', 'manager'), exportCsv);
+router.get('/:id/csv', authenticateToken, requireRoles('admin', 'trainer', 'manager', 'teacher', 'school_admin', 'district_admin'), exportCsv);
+router.get('/csv/:id', authenticateToken, requireRoles('admin', 'trainer', 'manager', 'teacher', 'school_admin', 'district_admin'), exportCsv);
 
 export default router;

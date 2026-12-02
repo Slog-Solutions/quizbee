@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useSearchParams, Link, useNavigate } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { fireCelebrationConfetti } from '../../utils/confetti';
+import { getPlayerPidForSession } from '../../utils/api';
 import { soundManager } from '../../utils/audio';
 import {
   Trophy,
@@ -18,15 +19,36 @@ import {
 export const ResultsPage: React.FC = () => {
   const { sessionId } = useParams<{ sessionId: string }>();
   const [searchParams] = useSearchParams();
-  const { getSession, getResource, sessions, currentUser } = useQuizbee();
+  const { getSession, fetchSessionByCode, getResource, currentUser } = useQuizbee();
   const navigate = useNavigate();
 
-  const cleanCode = (sessionId || 'QUIZ88').toUpperCase();
-  const session = getSession(cleanCode) || sessions['QUIZ88'];
+  const cleanCode = (sessionId || '').toUpperCase().trim();
+  const [isLoadingSession, setIsLoadingSession] = useState(false);
+  useEffect(() => {
+    if (cleanCode && !getSession(cleanCode)) {
+      setIsLoadingSession(true);
+      void fetchSessionByCode(cleanCode).finally(() => setIsLoadingSession(false));
+    }
+  }, [cleanCode]);
+  const session = cleanCode ? getSession(cleanCode) : undefined;
   const resource = session ? getResource(session.resourceId) : undefined;
 
-  const participantId = searchParams.get('pid') || 'p_1';
-  const participant = session?.participants[participantId] || (session ? Object.values(session.participants)[0] : undefined);
+  const storedPid = cleanCode ? getPlayerPidForSession(cleanCode) : null;
+  const queryPid = searchParams.get('pid');
+  const userMatchedPid =
+    session && currentUser?.id
+      ? Object.values(session.participants || {}).find((p) => p.userId === currentUser.id)?.id
+      : undefined;
+  const participantId =
+    (storedPid && session?.participants?.[storedPid] ? storedPid : null) ||
+    userMatchedPid ||
+    (queryPid && session?.participants?.[queryPid] ? queryPid : null) ||
+    '';
+  const participant =
+    (participantId && session?.participants?.[participantId]) ||
+    (session && currentUser && ['admin', 'trainer', 'teacher'].includes(currentUser.role)
+      ? Object.values(session.participants || {})[0]
+      : undefined);
 
   const [downloadedCert, setDownloadedCert] = useState(false);
 
@@ -35,6 +57,14 @@ export const ResultsPage: React.FC = () => {
     fireCelebrationConfetti();
     soundManager.playFanfare();
   }, []);
+
+  if (isLoadingSession && !session) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#21151E] text-white p-6">
+        <p className="text-sm font-bold animate-pulse">Loading session results {cleanCode}...</p>
+      </div>
+    );
+  }
 
   if (!session || !resource || !participant) {
     return (
@@ -100,7 +130,7 @@ Verification ID: QZ-${Math.random().toString(36).substring(2, 10).toUpperCase()}
           >
             Learner Portal
           </Link>
-          {['admin', 'trainer'].includes(currentUser?.role) && (
+          {Boolean(currentUser?.role && ['admin', 'trainer'].includes(currentUser.role)) && (
             <Link
               to="/trainer/reports"
               className="px-4 py-1.5 rounded-full text-xs font-bold bg-[#FFC48A] text-[#3D172D]"

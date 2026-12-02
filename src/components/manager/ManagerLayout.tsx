@@ -39,7 +39,7 @@ export const ManagerLayout: React.FC<ManagerLayoutProps> = ({ title, subtitle, c
 
       <div className="px-4 py-3 bg-amber-50/70 border-b border-amber-100 flex items-center gap-2 text-[11px] font-bold text-amber-900">
         <Briefcase className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-        <span className="truncate">{currentUser.department || 'Department'} Lead</span>
+        <span className="truncate">{currentUser?.department || 'Department'} Lead</span>
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
@@ -69,12 +69,12 @@ export const ManagerLayout: React.FC<ManagerLayoutProps> = ({ title, subtitle, c
       <div className="p-3 border-t border-amber-100">
         <div className="flex items-center gap-3 p-2 rounded-xl hover:bg-amber-50/50 transition-colors">
           <img
-            src={currentUser.avatar}
-            alt={currentUser.name}
+            src={currentUser?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150'}
+            alt={currentUser?.name || 'Manager'}
             className="w-9 h-9 rounded-full object-cover border-2 border-amber-300"
           />
           <div className="flex-1 min-w-0">
-            <p className="text-xs font-bold text-[#3D172D] truncate">{currentUser.name}</p>
+            <p className="text-xs font-bold text-[#3D172D] truncate">{currentUser?.name || 'Manager'}</p>
             <p className="text-[10px] text-amber-700 font-bold uppercase tracking-wider truncate">
               Dept Manager
             </p>
@@ -122,7 +122,7 @@ export const ManagerLayout: React.FC<ManagerLayoutProps> = ({ title, subtitle, c
 
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black uppercase bg-amber-50 text-amber-800 border border-amber-200">
             <Briefcase className="w-3.5 h-3.5 text-amber-600" />
-            <span>{currentUser.department || 'Department'} Portal</span>
+            <span>{currentUser?.department || 'Department'} Portal</span>
           </span>
         </header>
 

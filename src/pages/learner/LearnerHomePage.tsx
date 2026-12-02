@@ -97,10 +97,10 @@ export const LearnerHomePage: React.FC = () => {
           <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <span className="text-xs font-bold uppercase tracking-wider text-[#FFC48A]">
-                Learner Workspace • {currentUser.organizationName}
+                Learner Workspace • {currentUser?.organizationName || 'Quizbee'}
               </span>
               <h1 className="text-2xl sm:text-3xl font-black">
-                Good afternoon, {currentUser.name}!
+                Good afternoon, {currentUser?.name || 'Learner'}!
               </h1>
               <p className="text-xs text-[#FFC48A]/80">
                 You have <strong>{pendingCount} pending learning {pendingCount === 1 ? 'activity' : 'activities'}</strong> assigned to your profile.

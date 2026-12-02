@@ -42,7 +42,7 @@ export const LearnerHistoryPage: React.FC = () => {
   ];
 
   const handleDownload = (cert: { title: string; score: string; date: string; badge: string; code: string }) => {
-    const content = `QUIZBEE ENTERPRISE CERTIFICATE OF COMPLETION\n\nAwarded To: ${currentUser.name}\nOrganization: ${currentUser.organizationName}\nCourse/Module: ${cert.title}\nScore: ${cert.score}\nBadge: ${cert.badge}\nCompleted: ${cert.date}\nVerification ID: ${cert.code}\n`;
+    const content = `QUIZBEE ENTERPRISE CERTIFICATE OF COMPLETION\n\nAwarded To: ${currentUser?.name || 'Learner'}\nOrganization: ${currentUser?.organizationName || 'Quizbee'}\nCourse/Module: ${cert.title}\nScore: ${cert.score}\nBadge: ${cert.badge}\nCompleted: ${cert.date}\nVerification ID: ${cert.code}\n`;
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -77,9 +77,9 @@ export const LearnerHistoryPage: React.FC = () => {
             <span className="text-xs font-bold uppercase tracking-wider text-[#FF319F]">
               Official Learner Transcript
             </span>
-            <h1 className="text-2xl font-black text-[#3D172D] mt-1">{currentUser.name}</h1>
+            <h1 className="text-2xl font-black text-[#3D172D] mt-1">{currentUser?.name || 'Learner'}</h1>
             <p className="text-xs text-[#756873]">
-              {currentUser.jobTitle || 'Enterprise Learner'} • {currentUser.organizationName}
+              {currentUser?.jobTitle || 'Enterprise Learner'} • {currentUser?.organizationName || 'Quizbee'}
             </p>
           </div>
 

@@ -1,18 +1,27 @@
 import { io, Socket } from 'socket.io-client';
-import { getAuthToken } from './api';
+import { getAuthToken, getPlayerToken } from './api';
 
 let socketInstance: Socket | null = null;
 
 export const getSocket = (): Socket => {
   const token = getAuthToken();
+  const playerToken = getPlayerToken();
+
   if (!socketInstance) {
     socketInstance = io('/', {
       autoConnect: true,
       transports: ['websocket', 'polling'],
-      auth: token ? { token } : {},
+      withCredentials: true,
+      auth: {
+        ...(token ? { token } : {}),
+        ...(playerToken ? { playerToken } : {}),
+      },
     });
-  } else if (token) {
-    socketInstance.auth = { token };
+  } else {
+    socketInstance.auth = {
+      ...(token ? { token } : {}),
+      ...(playerToken ? { playerToken } : {}),
+    };
   }
   return socketInstance;
 };

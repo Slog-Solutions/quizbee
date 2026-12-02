@@ -3,6 +3,7 @@ import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom'
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { soundManager } from '../../utils/audio';
 import { getSocket } from '../../utils/socket';
+import { getPlayerToken, getPlayerPidForSession } from '../../utils/api';
 import {
   Volume2,
   VolumeX,
@@ -21,26 +22,76 @@ export const PlayRoomPage: React.FC = () => {
   const { sessionId, activityId } = useParams<{ sessionId?: string; activityId?: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { getSession, getResource, submitAnswer, sessions, currentUser, createSession, joinSession } = useQuizbee();
+  const {
+    getSession,
+    fetchSessionByCode,
+    getResource,
+    submitAnswer,
+    sessions,
+    currentUser,
+    startSelfPlaySession,
+    completeSelfPlaySession,
+  } = useQuizbee();
+
+  const [selfPlayInfo, setSelfPlayInfo] = useState<{ code: string; pid: string } | null>(null);
+  const [launchError, setLaunchError] = useState<string | null>(null);
+  const [isLoadingSession, setIsLoadingSession] = useState<boolean>(false);
 
   const matchingSessionForActivity = activityId
     ? Object.values(sessions).find((s) => s.resourceId === activityId && s.status !== 'completed')
     : undefined;
 
-  const cleanCode = (sessionId || matchingSessionForActivity?.joinCode || 'QUIZ88').toUpperCase();
-  const session = getSession(cleanCode) || sessions['QUIZ88'];
+  const cleanCode = (sessionId || selfPlayInfo?.code || matchingSessionForActivity?.joinCode || '')
+    .toUpperCase()
+    .trim();
+  const session = cleanCode ? getSession(cleanCode) : undefined;
   const directResource = activityId ? getResource(activityId) : undefined;
   const resource = directResource || (session ? getResource(session.resourceId) : undefined);
 
   useEffect(() => {
-    if (activityId && directResource && !matchingSessionForActivity) {
-      const created = createSession(directResource.id, 'live_participant', {});
-      joinSession(created.joinCode, currentUser.name, '🐝');
+    if (cleanCode && !getSession(cleanCode)) {
+      setIsLoadingSession(true);
+      void fetchSessionByCode(cleanCode).finally(() => setIsLoadingSession(false));
     }
+  }, [cleanCode]);
+
+  useEffect(() => {
+    if (!activityId || selfPlayInfo || matchingSessionForActivity) return;
+    let cancelled = false;
+    setLaunchError(null);
+    setIsLoadingSession(true);
+    (async () => {
+      try {
+        const launched = await startSelfPlaySession(activityId, '🐝');
+        if (!cancelled) {
+          setSelfPlayInfo({ code: launched.session.joinCode, pid: launched.participantId });
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          setLaunchError(err?.message || 'Unable to start this activity.');
+        }
+      } finally {
+        if (!cancelled) setIsLoadingSession(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [activityId]);
 
-  const participantId = searchParams.get('pid') || Object.keys(session?.participants || {})[0] || 'p_1';
-  const participant = session?.participants[participantId] || (session ? Object.values(session.participants)[0] : undefined);
+  const storedPid = cleanCode ? getPlayerPidForSession(cleanCode) : null;
+  const userMatchedPid =
+    session && currentUser?.id
+      ? Object.values(session.participants || {}).find((p) => p.userId === currentUser.id)?.id
+      : undefined;
+  const queryPid = searchParams.get('pid');
+  const participantId =
+    selfPlayInfo?.pid ||
+    (storedPid && session?.participants?.[storedPid] ? storedPid : null) ||
+    userMatchedPid ||
+    (queryPid && session?.participants?.[queryPid] ? queryPid : null) ||
+    '';
+  const participant = participantId && session ? session.participants?.[participantId] : undefined;
 
   const [selectedOptionIds, setSelectedOptionIds] = useState<string[]>([]);
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -48,42 +99,85 @@ export const PlayRoomPage: React.FC = () => {
   const [muted, setMuted] = useState(soundManager.getMuted());
   const [localQuestionIndex, setLocalQuestionIndex] = useState(session?.currentQuestionIndex || 0);
 
-  // Join Socket.io learner room on mount
+  // Join Socket.io learner room on mount using signed playerToken
   useEffect(() => {
+    const pToken = getPlayerToken();
+    if (!pToken || !cleanCode) return;
     try {
       getSocket().emit('join-session', {
         sessionCode: cleanCode,
-        participant: participant || { id: participantId, name: 'Participant' },
+        playerToken: pToken,
         role: 'learner',
       });
     } catch {}
   }, [cleanCode, participantId]);
 
-  // Sync when host changes question
+  // Sync question index when host advances instructor-paced sessions
   useEffect(() => {
-    if (session) {
-      if (session.status === 'completed') {
-        navigate(`/results/${session.joinCode}?pid=${participantId}`);
-      } else if (session.currentQuestionIndex !== localQuestionIndex) {
-        setLocalQuestionIndex(session.currentQuestionIndex);
-        setSelectedOptionIds([]);
-        setHasSubmitted(false);
-        setFeedback(null);
-      }
+    if (!session) return;
+    if (session.status === 'completed') {
+      navigate(`/results/${session.joinCode}${participantId ? `?pid=${participantId}` : ''}`);
+      return;
     }
-  }, [session?.currentQuestionIndex, session?.status]);
+    if (
+      session.mode !== 'live_participant' &&
+      session.mode !== 'async_assignment' &&
+      session.currentQuestionIndex !== localQuestionIndex
+    ) {
+      setLocalQuestionIndex(session.currentQuestionIndex);
+      setSelectedOptionIds([]);
+      setHasSubmitted(false);
+      setFeedback(null);
+    }
+  }, [session?.currentQuestionIndex, session?.status, session?.mode]);
+
+  if (launchError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#21151E] text-white p-6 text-center">
+        <div className="max-w-md space-y-4">
+          <HelpCircle className="w-12 h-12 text-rose-400 mx-auto" />
+          <h2 className="text-xl font-bold">Could Not Launch Activity</h2>
+          <p className="text-xs text-white/70">{launchError}</p>
+          <Link
+            to="/learn"
+            className="px-6 py-2.5 rounded-full text-xs font-bold bg-[#FF319F] text-[#3D172D] inline-block"
+          >
+            Back to Learner Hub
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (isLoadingSession && (!session || !resource)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#21151E] text-white p-6 text-center">
+        <div className="max-w-md space-y-3">
+          <div className="w-8 h-8 border-4 border-[#FF319F] border-t-transparent rounded-full animate-spin mx-auto" />
+          <h2 className="text-lg font-bold">Connecting to Game Arena...</h2>
+        </div>
+      </div>
+    );
+  }
 
   if (!session || !resource || !participant) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#21151E] text-white p-6 text-center">
         <div className="max-w-md space-y-4">
           <HelpCircle className="w-12 h-12 text-[#FF319F] mx-auto" />
-          <h2 className="text-xl font-bold">Connecting to Game Arena...</h2>
+          <h2 className="text-xl font-bold">
+            {session ? 'Player Registration Required' : 'Session Not Found'}
+          </h2>
           <p className="text-xs text-white/70">
-            If this takes more than a moment, re-enter your code on the join screen.
+            {session
+              ? `Enter your display name to join session ${session.joinCode} with your own player token.`
+              : 'Enter a valid live PIN or launch an assigned activity from your portal.'}
           </p>
-          <Link to="/join" className="px-6 py-2.5 rounded-full text-xs font-bold bg-[#FF319F] text-[#3D172D] inline-block">
-            Re-enter PIN
+          <Link
+            to={session ? `/join/${session.joinCode}` : '/join'}
+            className="px-6 py-2.5 rounded-full text-xs font-bold bg-[#FF319F] text-[#3D172D] inline-block"
+          >
+            {session ? `Join Session ${session.joinCode}` : 'Enter Session PIN'}
           </Link>
         </div>
       </div>
@@ -108,23 +202,14 @@ export const PlayRoomPage: React.FC = () => {
     }
   };
 
-  const handleAnswerSubmit = (optionsToSubmit = selectedOptionIds) => {
+  const handleAnswerSubmit = async (optionsToSubmit = selectedOptionIds) => {
     if (hasSubmitted || !currentQuestion) return;
+    setHasSubmitted(true);
 
-    let correct = false;
-    if (currentQuestion.type === 'multiple_choice' || currentQuestion.type === 'true_false') {
-      const correctOpt = currentQuestion.options.find((o) => o.isCorrect);
-      correct = Boolean(correctOpt && optionsToSubmit.includes(correctOpt.id));
-    } else if (currentQuestion.type === 'multiple_select') {
-      const correctOptIds = currentQuestion.options.filter((o) => o.isCorrect).map((o) => o.id);
-      correct =
-        optionsToSubmit.length === correctOptIds.length &&
-        optionsToSubmit.every((id) => correctOptIds.includes(id));
-    } else {
-      correct = true;
-    }
-
-    const points = correct ? currentQuestion.points || 100 : 0;
+    // Server-authoritative grading only
+    const result = await submitAnswer(session.joinCode, participant.id, currentQuestion.id, optionsToSubmit);
+    const correct = Boolean(result?.isCorrect);
+    const points = Number(result?.pointsEarned || 0);
 
     if (correct) {
       soundManager.playCorrect();
@@ -133,9 +218,6 @@ export const PlayRoomPage: React.FC = () => {
     }
 
     setFeedback({ isCorrect: correct, points });
-    setHasSubmitted(true);
-
-    submitAnswer(session.joinCode, participant.id, currentQuestion.id, optionsToSubmit);
   };
 
   return (
@@ -295,11 +377,35 @@ export const PlayRoomPage: React.FC = () => {
               )}
             </div>
 
-            {/* Waiting for Next Question Banner */}
+            {/* Next step or wait banner */}
             {hasSubmitted && (
-              <div className="text-center text-xs text-[#FFC48A] py-2 animate-pulse">
-                Answer recorded! Waiting for the trainer to advance to the next item...
-              </div>
+              session.mode === 'live_participant' || session.mode === 'async_assignment' ? (
+                <button
+                  onClick={async () => {
+                    if (localQuestionIndex + 1 < totalQuestions) {
+                      setLocalQuestionIndex((prev) => prev + 1);
+                      setSelectedOptionIds([]);
+                      setHasSubmitted(false);
+                      setFeedback(null);
+                    } else {
+                      if (session.hostId && currentUser?.id && session.hostId === currentUser.id) {
+                        await completeSelfPlaySession(session.joinCode);
+                      }
+                      navigate(`/results/${session.joinCode}?pid=${participant.id}`);
+                    }
+                  }}
+                  className="w-full py-3.5 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FFC48A] hover:bg-amber-300 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>
+                    {localQuestionIndex + 1 < totalQuestions ? 'Next Question' : 'Finish & View Results'}
+                  </span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <div className="text-center text-xs text-[#FFC48A] py-2 animate-pulse">
+                  Answer recorded! Waiting for the trainer to advance to the next item...
+                </div>
+              )
             )}
           </div>
         )}

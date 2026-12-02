@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { Logo } from '../../components/common/Logo';
@@ -15,19 +15,36 @@ import {
 
 export const LobbyPage: React.FC = () => {
   const { code } = useParams<{ code: string }>();
-  const { getSession, getResource, joinSession, currentUser } = useQuizbee();
+  const { getSession, fetchSessionByCode, getResource, joinSession, currentUser, addToast } = useQuizbee();
   const navigate = useNavigate();
 
-  const cleanCode = (code || 'QUIZ88').toUpperCase();
+  const cleanCode = (code || '').toUpperCase().trim();
+  const [isLoadingSession, setIsLoadingSession] = useState(false);
+
+  useEffect(() => {
+    if (cleanCode && !getSession(cleanCode)) {
+      setIsLoadingSession(true);
+      fetchSessionByCode(cleanCode).finally(() => setIsLoadingSession(false));
+    }
+  }, [cleanCode]);
+
   const session = getSession(cleanCode);
   const resource = session ? getResource(session.resourceId) : undefined;
 
-  const [name, setName] = useState(currentUser.name || 'Alex Rivera');
+  const [name, setName] = useState(currentUser?.name || '');
   const [selectedAvatar, setSelectedAvatar] = useState('🐝');
   const [muted, setMuted] = useState(soundManager.getMuted());
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const avatars = ['🐝', '🦁', '🚀', '⚡', '🦊', '🎯', '💎', '🦄', '🐼', '🧠'];
+
+  if (isLoadingSession && !session) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#FFF8F4] p-6 text-center">
+        <p className="text-sm font-bold text-[#3D172D] animate-pulse">Loading live session {cleanCode}...</p>
+      </div>
+    );
+  }
 
   if (!session || !resource) {
     return (
@@ -49,17 +66,22 @@ export const LobbyPage: React.FC = () => {
     );
   }
 
-  const handleJoin = (e: React.FormEvent) => {
+  const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
 
     setIsSubmitting(true);
-    const result = joinSession(cleanCode, name.trim(), selectedAvatar);
+    try {
+      const result = await joinSession(cleanCode, name.trim(), selectedAvatar);
 
-    if (result) {
-      soundManager.playCorrect();
-      // Navigate to interactive player
-      navigate(`/play/${session.joinCode}?pid=${result.participantId}`);
+      if (result) {
+        soundManager.playCorrect();
+        navigate(`/play/${session.joinCode}?pid=${result.participantId}`);
+      } else {
+        addToast({ type: 'error', title: 'Could Not Join', message: 'Check the PIN and try again.' });
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 

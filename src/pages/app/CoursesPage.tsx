@@ -23,11 +23,11 @@ export const CoursesPage: React.FC = () => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
 
-  const handleCreateCourse = (e: React.FormEvent) => {
+  const handleCreateCourse = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || !currentUser) return;
 
-    const newCourse = addCourse({
+    const newCourse = await addCourse({
       title: title.trim(),
       description: description.trim() || 'Enterprise curriculum learning track.',
       coverImage: 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=600&auto=format&fit=crop&q=80',
@@ -48,7 +48,9 @@ export const CoursesPage: React.FC = () => {
     });
 
     setIsCreating(false);
-    navigate(`/trainer/courses/${newCourse.id}`);
+    if (newCourse) {
+      navigate(`/trainer/courses/${newCourse.id}`);
+    }
   };
 
   return (

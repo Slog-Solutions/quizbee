@@ -87,9 +87,10 @@ export const CreateModal: React.FC<CreateModalProps> = ({ isOpen, onClose }) => 
     },
   ];
 
-  const handleCreateResource = (type: ResourceType) => {
+  const handleCreateResource = async (type: ResourceType) => {
+    if (!currentUser) return;
     const defaultTitle = title.trim() || `New Untitled ${type.charAt(0).toUpperCase() + type.slice(1)}`;
-    const newRes = addResource({
+    const newRes = await addResource({
       title: defaultTitle,
       description: description.trim() || 'Created in Quizbee Enterprise Authoring Studio.',
       type,
@@ -117,7 +118,9 @@ export const CreateModal: React.FC<CreateModalProps> = ({ isOpen, onClose }) => 
     });
 
     onClose();
-    navigate(`/trainer/editor/${newRes.id}`);
+    if (newRes) {
+      navigate(`/trainer/editor/${newRes.id}`);
+    }
   };
 
   return (

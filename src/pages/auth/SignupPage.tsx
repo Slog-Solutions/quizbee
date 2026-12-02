@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Logo } from '../../components/common/Logo';
-import { apiRequest, setAuthToken } from '../../utils/api';
+import { useAuth } from '../../context/AuthContext';
 import { ArrowRight, Mail, Lock, Building2, User, AlertCircle } from 'lucide-react';
 
 export const SignupPage: React.FC = () => {
   const navigate = useNavigate();
+  const { register } = useAuth();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [company, setCompany] = useState('');
@@ -19,26 +20,18 @@ export const SignupPage: React.FC = () => {
     setLoading(true);
 
     try {
-      const { ok, data } = await apiRequest<{
-        success?: boolean;
-        token?: string;
-        error?: string;
-      }>('/api/auth/register', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: name.trim() || 'Enterprise Learner',
-          email: email.trim(),
-          password,
-          organizationName: company.trim(),
-        }),
+      const result = await register({
+        name: name.trim() || 'Enterprise Learner',
+        email: email.trim(),
+        password,
+        organizationName: company.trim(),
       });
 
-      if (ok && data.success && data.token) {
-        setAuthToken(data.token);
+      if (result.success) {
         navigate(`/onboarding?company=${encodeURIComponent(company)}&email=${encodeURIComponent(email)}`);
         return;
       }
-      setError(data?.error || 'Could not create account. Please check your details.');
+      setError(result.error || 'Could not create account. Please check your details.');
     } catch {
       setError('Unable to reach server. Please ensure the backend is running.');
     } finally {

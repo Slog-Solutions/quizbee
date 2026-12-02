@@ -100,7 +100,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, openCreateModal
         </div>
 
         {/* Admin Console Return Link (Visible ONLY to Admins viewing Trainer Studio) */}
-        {currentUser.role === 'admin' && (
+        {currentUser?.role === 'admin' && (
           <div className="pt-2 border-t border-[#F5EFF2]">
             <NavLink
               to="/admin"
@@ -121,14 +121,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ onCloseMobile, openCreateModal
       <div className="p-3 border-t border-[#F5EFF2]">
         <div className="flex items-center gap-3 p-2 rounded-xl hover:bg-[#F5EFF2] transition-colors">
           <img
-            src={currentUser.avatar}
-            alt={currentUser.name}
+            src={currentUser?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150'}
+            alt={currentUser?.name || 'User'}
             className="w-9 h-9 rounded-full object-cover border-2 border-[#FFC48A]"
           />
           <div className="flex-1 min-w-0">
-            <p className="text-xs font-bold text-[#3D172D] truncate">{currentUser.name}</p>
+            <p className="text-xs font-bold text-[#3D172D] truncate">{currentUser?.name || 'Workspace User'}</p>
             <p className="text-[10px] text-[#756873] truncate capitalize">
-              {currentUser.role} • {currentUser.organizationName}
+              {currentUser?.role || 'member'} • {currentUser?.organizationName || 'Quizbee'}
             </p>
           </div>
           <button

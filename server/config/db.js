@@ -1,11 +1,16 @@
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { User } from '../models/User.js';
 import { Resource } from '../models/Resource.js';
 import { Course } from '../models/Course.js';
 import { Group } from '../models/Group.js';
 import { Session } from '../models/Session.js';
 import { Report } from '../models/Report.js';
+import { Assignment } from '../models/Assignment.js';
+import { AuditEvent } from '../models/AuditEvent.js';
 import {
   SEED_USERS,
   SEED_RESOURCES,
@@ -18,49 +23,199 @@ import {
 dotenv.config();
 
 let isConnected = false;
+let memoryServer = null;
+let memoryDbPath = null;
 
-const seedDatabaseIfEmpty = async () => {
+const SEED_ASSIGNMENTS = [
+  {
+    id: 'asgn_1',
+    resourceId: 'res_sec_2026',
+    resourceTitle: 'SOC 2 Type II & Cybersecurity Fundamentals (2026 Edition)',
+    resourceType: 'quiz',
+    assignedById: 'usr_manager_1',
+    assignedByName: 'Elena Rostova',
+    department: 'Engineering',
+    assigneeId: 'usr_learner_1',
+    assigneeName: 'Alex Rivera',
+    assigneeEmail: 'learner@quizbee.com',
+    dueDate: '2026-12-15',
+    mandatory: true,
+    status: 'pending',
+    scorePercent: 0,
+  },
+  {
+    id: 'asgn_2',
+    resourceId: 'res_onboard_1',
+    resourceTitle: 'Acme Cloud Engineering Architecture & Onboarding',
+    resourceType: 'lesson',
+    assignedById: 'usr_manager_1',
+    assignedByName: 'Elena Rostova',
+    department: 'Engineering',
+    assigneeId: 'usr_learner_1',
+    assigneeName: 'Alex Rivera',
+    assigneeEmail: 'learner@quizbee.com',
+    dueDate: '2026-12-20',
+    mandatory: false,
+    status: 'completed',
+    scorePercent: 94,
+    completedAt: '2026-11-22T14:15:00Z',
+  },
+];
+
+export function shouldAutoSeed() {
+  if (process.env.ALLOW_DEMO_SEED === 'true') return true;
+  if (process.env.NODE_ENV === 'production') return false;
+  if (process.env.DISABLE_AUTO_SEED === 'true') return false;
+  return true;
+}
+
+export function resolveSafeMongoTmpDir(prefix = 'dev') {
   try {
-    if ((await User.countDocuments()) === 0) {
-      await User.insertMany(SEED_USERS.map((u) => ({ ...u, password: u.passwordHash })));
+    const tmpStat = fs.statfsSync(os.tmpdir());
+    const freeBytes = Number(tmpStat.bavail) * Number(tmpStat.bsize);
+    if (freeBytes >= 512 * 1024 * 1024) {
+      return null; // Default os.tmpdir() has plenty of space
     }
-    if ((await Resource.countDocuments()) === 0) {
-      await Resource.insertMany(SEED_RESOURCES);
-    }
-    if ((await Course.countDocuments()) === 0) {
-      await Course.insertMany(SEED_COURSES);
-    }
-    if ((await Group.countDocuments()) === 0) {
-      await Group.insertMany(SEED_GROUPS);
-    }
-    if ((await Session.countDocuments()) === 0) {
-      await Session.insertMany(Object.values(SEED_SESSIONS));
-    }
-    if ((await Report.countDocuments()) === 0) {
-      await Report.insertMany(SEED_REPORTS);
-    }
-  } catch (err) {
-    console.warn('MongoDB auto-seed skipped:', err.message);
+  } catch {
+    // Fall through to workspace drive check if statfsSync fails
   }
-};
+
+  const fallbackDir = path.join(
+    process.cwd(),
+    '.tmp-mongo',
+    `${prefix}-${process.pid}-${Date.now()}`
+  );
+  fs.mkdirSync(fallbackDir, { recursive: true });
+  return fallbackDir;
+}
+
+async function upsertSeed(Model, docs, keyField = 'id') {
+  if (!docs || docs.length === 0) return;
+  const ops = docs.map((doc) => ({
+    updateOne: {
+      filter: { [keyField]: doc[keyField] },
+      update: { $setOnInsert: doc },
+      upsert: true,
+    },
+  }));
+  await Model.bulkWrite(ops, { ordered: false });
+}
+
+export async function seedDatabaseIdempotent() {
+  const preparedUsers = SEED_USERS.map((u) => {
+    const copy = { ...u };
+    delete copy.password;
+    return copy;
+  });
+
+  await upsertSeed(User, preparedUsers, 'id');
+  await upsertSeed(Resource, SEED_RESOURCES, 'id');
+  await upsertSeed(Course, SEED_COURSES, 'id');
+  await upsertSeed(Group, SEED_GROUPS, 'id');
+  await upsertSeed(Session, Object.values(SEED_SESSIONS), 'joinCode');
+  await upsertSeed(Report, SEED_REPORTS, 'id');
+  await upsertSeed(Assignment, SEED_ASSIGNMENTS, 'id');
+  await upsertSeed(
+    AuditEvent,
+    [
+      {
+        id: 'aud_init_1',
+        event: 'RBAC Policy Initialized',
+        details: 'Zero-Trust Role-Based Access Control enforcement active across all API & Socket routes.',
+        actor: 'system@quizbee.com',
+        actorRole: 'system',
+        status: 'success',
+        ip: '127.0.0.1',
+        timestamp: new Date().toISOString(),
+      },
+    ],
+    'id'
+  );
+}
+
+export async function bootstrapProductionAdmin() {
+  const email = String(process.env.BOOTSTRAP_ADMIN_EMAIL || '').trim().toLowerCase();
+  const password = String(process.env.BOOTSTRAP_ADMIN_PASSWORD || '');
+  if (!email || password.length < 8) return null;
+
+  const existingAdminCount = await User.countDocuments({ role: 'admin' });
+  if (existingAdminCount > 0) return null;
+
+  const existingEmail = await User.findOne({ email }).lean();
+  if (existingEmail) return null;
+
+  const created = await User.create({
+    id: `usr_admin_boot_${Date.now()}`,
+    loginId: String(process.env.BOOTSTRAP_ADMIN_LOGIN_ID || 'admin').trim().toLowerCase(),
+    name: String(process.env.BOOTSTRAP_ADMIN_NAME || 'Organization Admin').trim(),
+    email,
+    password,
+    role: 'admin',
+    organizationId: 'org_acme',
+    organizationName: String(process.env.BOOTSTRAP_ADMIN_ORG || 'Acme Technologies Inc.').trim(),
+    department: 'Administration',
+    jobTitle: 'Organization Administrator',
+    status: 'Active',
+  });
+  console.log(`\x1b[32m✔ Bootstrapped initial admin user: ${created.email}\x1b[0m`);
+  return created.toObject();
+}
 
 export const connectDB = async () => {
+  if (mongoose.connection.readyState === 1) {
+    isConnected = true;
+    return true;
+  }
+
   const mongoUri = process.env.MONGO_URI || 'mongodb://localhost:27017/quizbee';
 
   try {
     const conn = await mongoose.connect(mongoUri, {
-      serverSelectionTimeoutMS: 3000, // Quick timeout fallback if MongoDB service is not started
+      serverSelectionTimeoutMS: 2500,
     });
     isConnected = true;
     console.log(`\x1b[32m✔ MongoDB Connected Successfully: ${conn.connection.host}\x1b[0m`);
-    await seedDatabaseIfEmpty();
+    if (shouldAutoSeed()) {
+      await seedDatabaseIdempotent();
+    }
+    await bootstrapProductionAdmin();
     return true;
   } catch (error) {
-    isConnected = false;
-    console.log(`\x1b[33mℹ MongoDB not detected at ${mongoUri}. Operating with high-performance persistent in-memory fallback store.\x1b[0m`);
-    console.log(`\x1b[36mℹ To connect MongoDB: Install MongoDB or set MONGO_URI in .env (e.g. MongoDB Atlas cluster uri).\x1b[0m`);
-    return false;
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error(`FATAL: Failed to connect to MongoDB at ${mongoUri}: ${error.message}`);
+    }
+
+    console.log(`\x1b[33mℹ Local MongoDB unavailable (${mongoUri}). Booting mongodb-memory-server for dev persistence...\x1b[0m`);
+    const { MongoMemoryServer } = await import('mongodb-memory-server');
+    const safeDir = resolveSafeMongoTmpDir('dev');
+    memoryDbPath = safeDir;
+    const createOpts = safeDir ? { instance: { dbPath: safeDir } } : undefined;
+    memoryServer = await MongoMemoryServer.create(createOpts);
+    const memUri = memoryServer.getUri();
+    await mongoose.connect(memUri);
+    isConnected = true;
+    console.log(`\x1b[32m✔ In-Memory MongoDB Instance Started: ${memUri}\x1b[0m`);
+    if (shouldAutoSeed()) {
+      await seedDatabaseIdempotent();
+    }
+    await bootstrapProductionAdmin();
+    return true;
   }
 };
 
-export const getDbStatus = () => isConnected;
+export const disconnectDB = async () => {
+  await mongoose.disconnect();
+  isConnected = false;
+  if (memoryServer) {
+    await memoryServer.stop();
+    memoryServer = null;
+  }
+  if (memoryDbPath) {
+    try {
+      fs.rmSync(memoryDbPath, { recursive: true, force: true });
+    } catch {}
+    memoryDbPath = null;
+  }
+};
+
+export const getDbStatus = () => isConnected || mongoose.connection.readyState === 1;

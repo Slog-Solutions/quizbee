@@ -25,33 +25,32 @@ import {
 
 export const HostRoomPage: React.FC = () => {
   const { sessionId } = useParams<{ sessionId: string }>();
-  const { getSession, getResource, startSession, advanceSessionQuestion, toggleRevealAnswers, toggleLeaderboard, endSession, sessions, addToast } = useQuizbee();
+  const { getSession, fetchSessionByCode, getResource, startSession, advanceSessionQuestion, toggleRevealAnswers, toggleLeaderboard, endSession, sessions, addToast } = useQuizbee();
   const navigate = useNavigate();
 
-  const session = getSession(sessionId || 'QUIZ88');
+  const cleanCode = (sessionId || '').toUpperCase().trim();
+  const session = cleanCode ? getSession(cleanCode) : undefined;
   const resource = session ? getResource(session.resourceId) : undefined;
 
   const [copiedLink, setCopiedLink] = useState(false);
   const [muted, setMuted] = useState(false);
   const [timeLeft, setTimeLeft] = useState<number>(30);
   const [showQrModal, setShowQrModal] = useState(false);
+  const [isLoadingSession, setIsLoadingSession] = useState(false);
 
-  // Join Socket.io host room on mount
+  // Fetch & join Socket.io host room on mount
   useEffect(() => {
-    const code = (sessionId || 'QUIZ88').toUpperCase();
-    try {
-      getSocket().emit('join-session', { sessionCode: code, role: 'host' });
-    } catch {}
-  }, [sessionId]);
-
-  // If no session found, redirect or fallback
-  useEffect(() => {
-    if (!session && sessionId !== 'QUIZ88') {
-      addToast({ type: 'warning', title: 'Session not found', message: 'Showing demo session QUIZ88' });
+    if (!cleanCode) return;
+    if (!getSession(cleanCode)) {
+      setIsLoadingSession(true);
+      void fetchSessionByCode(cleanCode).finally(() => setIsLoadingSession(false));
     }
-  }, [session, sessionId]);
+    try {
+      getSocket().emit('join-session', { sessionCode: cleanCode, role: 'host' });
+    } catch {}
+  }, [cleanCode]);
 
-  const activeSession = session || sessions['QUIZ88'];
+  const activeSession = session;
   const activeResource = resource || (activeSession ? getResource(activeSession.resourceId) : undefined);
 
   // Timer countdown when question in progress
@@ -77,6 +76,14 @@ export const HostRoomPage: React.FC = () => {
 
     return () => clearInterval(timer);
   }, [activeSession?.currentQuestionIndex, activeSession?.status]);
+
+  if (isLoadingSession && !activeSession) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#3D172D] text-white p-6">
+        <p className="text-sm font-bold animate-pulse">Loading host session {cleanCode}...</p>
+      </div>
+    );
+  }
 
   if (!activeSession || !activeResource) {
     return (
@@ -111,16 +118,16 @@ export const HostRoomPage: React.FC = () => {
   };
 
   const handleStartSession = () => {
-    startSession(activeSession.joinCode);
+    void startSession(activeSession.joinCode);
     soundManager.playFanfare();
   };
 
   const handleNextQuestion = () => {
-    advanceSessionQuestion(activeSession.joinCode);
+    void advanceSessionQuestion(activeSession.joinCode, activeResource.questions.length);
   };
 
-  const handleEndSession = () => {
-    const report = endSession(activeSession.joinCode);
+  const handleEndSession = async () => {
+    const report = await endSession(activeSession.joinCode);
     if (report) {
       navigate(`/trainer/reports/${report.id}`);
     } else {

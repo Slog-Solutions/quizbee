@@ -6,7 +6,7 @@ import { Shield, Palette, Globe, Save } from 'lucide-react';
 export const SettingsPage: React.FC = () => {
   const { currentUser, updateCurrentUser, addToast } = useQuizbee();
 
-  const [orgName, setOrgName] = useState(currentUser.organizationName);
+  const [orgName, setOrgName] = useState(currentUser?.organizationName || 'Acme Technologies Inc.');
   const [domain, setDomain] = useState('acmecloud.internal');
   const [brandColor, setBrandColor] = useState('#FF319F');
   const [playerTheme, setPlayerTheme] = useState('High-Energy Vibrant (Quizbee Style)');
@@ -17,7 +17,7 @@ export const SettingsPage: React.FC = () => {
     e.preventDefault();
     updateCurrentUser({ organizationName: orgName });
     localStorage.setItem(
-      'quizbee_v1_org_settings',
+      'quizbee_v2_org_settings',
       JSON.stringify({ orgName, domain, brandColor, playerTheme, allowPublicJoining, requireSso })
     );
     addToast({ type: 'success', title: 'Organization Security & Branding Saved' });

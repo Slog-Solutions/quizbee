@@ -1,15 +1,19 @@
-export type UserRole = 'admin' | 'trainer' | 'manager' | 'learner';
+import type { UserRole, OrganizationType } from '../../shared/roles';
+export type { UserRole, CorporateRole, EducationRole, OrganizationType } from '../../shared/roles';
 
 export interface User {
   id: string;
   name: string;
   email: string;
+  loginId?: string;
   avatar: string;
   role: UserRole;
   organizationId: string;
   organizationName: string;
+  organizationType?: OrganizationType;
   department?: string;
   jobTitle?: string;
+  permissions?: string[];
 }
 
 export type ResourceType = 'quiz' | 'lesson' | 'presentation' | 'course' | 'roleplay' | 'interactive_video';
@@ -107,10 +111,12 @@ export interface Group {
   createdAt: string;
 }
 
-export type SessionMode = 'live_participant' | 'live_instructor' | 'async_assignment' | 'team_challenge';
+export type { SessionMode, GameMode } from '../../shared/gameModes';
+import type { SessionMode } from '../../shared/gameModes';
 
 export interface ParticipantState {
   id: string;
+  userId?: string;
   name: string;
   avatar: string;
   email?: string;

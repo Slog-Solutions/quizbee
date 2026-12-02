@@ -26,7 +26,7 @@ const SessionSchema = new mongoose.Schema(
     hostName: { type: String, required: true },
     mode: {
       type: String,
-      enum: ['live_participant', 'live_instructor', 'async_assignment', 'team_challenge'],
+      enum: ['live_participant', 'live_instructor', 'async_assignment', 'team_challenge', 'test'],
       default: 'live_instructor',
     },
     status: { type: String, enum: ['waiting', 'in_progress', 'completed'], default: 'waiting' },

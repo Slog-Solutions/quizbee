@@ -1,46 +1,49 @@
 import express from 'express';
 import { authenticateToken } from '../middleware/auth.js';
-import { store } from '../services/dataStore.js';
-import { Assignment } from '../models/Assignment.js';
-import { getDbStatus } from '../config/db.js';
+import { assignmentRepo } from '../repositories/assignmentRepo.js';
+import { resourceRepo } from '../repositories/resourceRepo.js';
+import { courseRepo } from '../repositories/courseRepo.js';
+import { attemptRepo } from '../repositories/attemptRepo.js';
+import { toPublicResource } from '../serializers/resource.js';
 
 const router = express.Router();
 
-// GET /api/learn/dashboard (Authenticated user's own assignments & published courses)
-router.get('/dashboard', authenticateToken, (req, res) => {
-  const myAssignments = store.assignments.filter(
-    (a) => a.assigneeId === req.user.id || a.assigneeEmail === req.user.email
-  );
-  const publishedResources = store.resources.filter((r) => r.status === 'published');
+// GET /api/learn/dashboard
+router.get('/dashboard', authenticateToken, async (req, res) => {
+  const [allAssignments, publishedResources, courses, myAttempts] = await Promise.all([
+    assignmentRepo.findAll({
+      $or: [{ assigneeId: req.user.id }, { assigneeEmail: req.user.email }],
+    }),
+    resourceRepo.findAll({ status: 'published' }),
+    courseRepo.findAll(),
+    attemptRepo.findByUser(req.user.id),
+  ]);
 
   return res.json({
-    assignments: myAssignments,
-    publishedResources,
-    courses: store.courses,
+    assignments: allAssignments,
+    publishedResources: publishedResources.map((r) => toPublicResource(r, { includeAnswerKey: false })),
+    courses,
+    attempts: myAttempts,
   });
 });
 
 // POST /api/learn/assignments/:id/complete
 router.post('/assignments/:id/complete', authenticateToken, async (req, res) => {
   const { scorePercent = 100 } = req.body;
-  const asgn = store.assignments.find((a) => a.id === req.params.id);
+  const asgn = await assignmentRepo.findById(req.params.id);
   if (!asgn) return res.status(404).json({ error: 'Assignment not found' });
 
   if (asgn.assigneeId !== req.user.id && req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Forbidden: You can only complete your own assignments' });
   }
 
-  asgn.status = 'completed';
-  asgn.scorePercent = Number(scorePercent) || 100;
-  asgn.completedAt = new Date().toISOString();
+  const updated = await assignmentRepo.updateById(asgn.id, {
+    status: 'completed',
+    scorePercent: Number(scorePercent) || 100,
+    completedAt: new Date().toISOString(),
+  });
 
-  if (getDbStatus()) {
-    try {
-      await Assignment.findOneAndUpdate({ id: asgn.id }, asgn);
-    } catch {}
-  }
-
-  return res.json({ success: true, assignment: asgn });
+  return res.json({ success: true, assignment: updated });
 });
 
 export default router;

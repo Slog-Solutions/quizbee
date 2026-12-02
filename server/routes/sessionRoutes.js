@@ -1,8 +1,17 @@
 import express from 'express';
-import { Session } from '../models/Session.js';
-import { getDbStatus } from '../config/db.js';
-import { authenticateToken, requireRoles } from '../middleware/auth.js';
-import { liveSessions, gradeAnswer } from '../utils/sessionStore.js';
+import { nanoid } from 'nanoid';
+import { sessionRepo } from '../repositories/sessionRepo.js';
+import { resourceRepo } from '../repositories/resourceRepo.js';
+import { reportService } from '../services/reportService.js';
+import { gradeQuestionResponse } from '../grading/index.js';
+import { toPublicResource, toPublicParticipant } from '../serializers/resource.js';
+import {
+  authenticateToken,
+  requireRoles,
+  generatePlayerToken,
+  verifyPlayerToken,
+  verifyTokenValue,
+} from '../middleware/auth.js';
 
 const router = express.Router();
 
@@ -15,30 +24,65 @@ const generateJoinCode = () => {
   return code;
 };
 
-// GET /api/sessions (RBAC: Admin, Trainer, Manager)
-router.get('/', authenticateToken, requireRoles('admin', 'trainer', 'manager'), (req, res) => {
-  return res.json(Object.values(liveSessions));
+const serializeSessionForPublic = (session) => {
+  const publicParticipants = {};
+  for (const [pid, p] of Object.entries(session.participants || {})) {
+    publicParticipants[pid] = toPublicParticipant(p, { includeAnswers: false });
+  }
+  return { ...session, participants: publicParticipants };
+};
+
+// GET /api/sessions (RBAC: Admin, Trainer, Manager, Teacher)
+router.get('/', authenticateToken, requireRoles('admin', 'trainer', 'manager', 'teacher'), async (req, res) => {
+  const list = await sessionRepo.findAll();
+  return res.json(list);
 });
 
-// GET /api/sessions/:code (Public participant lookup by join code)
-router.get('/:code', (req, res) => {
-  const clean = req.params.code.trim().toUpperCase();
-  const session = liveSessions[clean] || Object.values(liveSessions).find((s) => s.id === req.params.code);
+// GET /api/sessions/:code (Public session check; NEVER includes answer key)
+router.get('/:code', async (req, res) => {
+  const session = await sessionRepo.findByCodeOrId(req.params.code);
   if (!session) return res.status(404).json({ error: 'Session not found' });
-  return res.json(session);
+
+  const resource = await resourceRepo.findById(session.resourceId);
+
+  // If caller is authenticated host (admin/trainer/teacher), return full session
+  const authHeader = req.headers['authorization'];
+  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
+  let isHost = false;
+  if (bearerToken) {
+    try {
+      const decoded = verifyTokenValue(bearerToken);
+      if (['admin', 'trainer', 'teacher'].includes(decoded.role)) isHost = true;
+    } catch {}
+  }
+
+  return res.json({
+    ...(isHost ? session : serializeSessionForPublic(session)),
+    resource: resource
+      ? toPublicResource(resource, {
+          includeAnswerKey: isHost,
+          revealedQuestionIndex: isHost
+            ? -1
+            : session.showQuestionAnswers
+            ? session.currentQuestionIndex
+            : -1,
+        })
+      : null,
+  });
 });
 
-// POST /api/sessions (Create session - RBAC: Admin & Trainer only)
-router.post('/', authenticateToken, requireRoles('admin', 'trainer'), async (req, res) => {
+// POST /api/sessions (Create session - RBAC: Admin, Trainer, Teacher)
+router.post('/', authenticateToken, requireRoles('admin', 'trainer', 'teacher'), async (req, res) => {
   const { resourceId, mode, settings, resourceTitle, resourceType } = req.body;
+  const resource = resourceId ? await resourceRepo.findById(resourceId) : null;
   const joinCode = generateJoinCode();
 
-  const newSession = {
-    id: 'sess_' + Math.random().toString(36).substring(2, 9),
+  const created = await sessionRepo.create({
+    id: `sess_${nanoid(8)}`,
     joinCode,
-    resourceId: resourceId || 'res_sec_2026',
-    resourceTitle: resourceTitle || 'SOC 2 Type II Cybersecurity Fundamentals',
-    resourceType: resourceType || 'quiz',
+    resourceId: resource?.id || resourceId || 'res_sec_2026',
+    resourceTitle: resource?.title || resourceTitle || 'Quizbee Assessment',
+    resourceType: resource?.type || resourceType || 'quiz',
     hostId: req.user.id,
     hostName: req.user.name,
     mode: mode || 'live_instructor',
@@ -54,34 +98,150 @@ router.post('/', authenticateToken, requireRoles('admin', 'trainer'), async (req
       ...settings,
     },
     participants: {},
-    createdAt: new Date().toISOString(),
+  });
+
+  return res.status(201).json(created);
+});
+
+// POST /api/sessions/self-play (Any authenticated user launches self-paced published activity)
+router.post('/self-play', authenticateToken, async (req, res) => {
+  const { resourceId, avatar = '🐝' } = req.body;
+  if (!resourceId) {
+    return res.status(400).json({ error: 'resourceId is required' });
+  }
+
+  const resource = await resourceRepo.findById(resourceId);
+  if (!resource) {
+    return res.status(404).json({ error: 'Activity resource not found' });
+  }
+
+  if (['learner', 'student'].includes(req.user.role) && resource.status !== 'published') {
+    return res.status(403).json({ error: 'Forbidden: Draft activities cannot be launched by learners' });
+  }
+
+  const joinCode = generateJoinCode();
+  const participantId = `p_${nanoid(7)}`;
+  const participant = {
+    id: participantId,
+    userId: req.user.id,
+    name: String(req.user.name || 'Learner').slice(0, 60),
+    avatar,
+    email: req.user.email,
+    score: 0,
+    streak: 0,
+    accuracyPercent: 0,
+    currentQuestionIndex: 0,
+    answers: {},
+    isFinished: false,
+    ready: true,
+    joinedAt: new Date().toISOString(),
   };
 
-  liveSessions[joinCode] = newSession;
+  const created = await sessionRepo.create({
+    id: `sess_${nanoid(8)}`,
+    joinCode,
+    resourceId: resource.id,
+    resourceTitle: resource.title,
+    resourceType: resource.type,
+    hostId: req.user.id,
+    hostName: req.user.name,
+    mode: 'live_participant',
+    status: 'in_progress',
+    startedAt: new Date().toISOString(),
+    currentQuestionIndex: 0,
+    showQuestionAnswers: false,
+    showLeaderboard: false,
+    settings: {
+      shuffleQuestions: false,
+      shuffleOptions: true,
+      showMemesAndSounds: true,
+      timerMultiplier: 1,
+    },
+    participants: { [participantId]: participant },
+  });
 
-  if (getDbStatus()) {
+  const playerToken = generatePlayerToken({
+    code: joinCode,
+    pid: participantId,
+    userId: req.user.id,
+  });
+
+  return res.status(201).json({
+    success: true,
+    playerToken,
+    participantId,
+    participant: toPublicParticipant(participant, { includeAnswers: true }),
+    session: serializeSessionForPublic(created),
+    resource: toPublicResource(resource, { includeAnswerKey: false }),
+  });
+});
+
+// POST /api/sessions/:code/complete-self (Player finishes self-play & generates Attempt + Report)
+router.post('/:code/complete-self', async (req, res) => {
+  const clean = req.params.code.trim().toUpperCase();
+  const rawPlayerToken =
+    req.headers['x-player-token'] ||
+    req.body.playerToken ||
+    (req.headers['authorization']?.startsWith('Bearer ') ? req.headers['authorization'].split(' ')[1] : null);
+
+  if (!rawPlayerToken) {
+    return res.status(401).json({ error: 'Player Token Required' });
+  }
+
+  let decodedPlayer;
+  try {
+    decodedPlayer = verifyPlayerToken(rawPlayerToken);
+  } catch {
+    return res.status(401).json({ error: 'Invalid or expired playerToken' });
+  }
+
+  if (decodedPlayer.code !== clean) {
+    return res.status(403).json({ error: 'playerToken does not match this session code' });
+  }
+
+  const session = await sessionRepo.findByCodeOrId(clean);
+  if (!session) return res.status(404).json({ error: 'Session not found' });
+
+  const participant = session.participants?.[decodedPlayer.pid];
+  if (!participant) return res.status(404).json({ error: 'Participant not found' });
+
+  if (session.mode !== 'live_participant' || !session.hostId || session.hostId !== participant.userId) {
+    return res.status(403).json({ error: 'Only self-play owners can complete self-paced sessions' });
+  }
+
+  const updated = await sessionRepo.updateFields(clean, {
+    status: 'completed',
+    endedAt: new Date().toISOString(),
+  });
+  const report = await reportService.buildFromSession(updated);
+  return res.json({ success: true, session: serializeSessionForPublic(updated), report });
+});
+
+// POST /api/sessions/:code/join (Issues signed playerToken carrying { code, pid })
+router.post('/:code/join', async (req, res) => {
+  const clean = req.params.code.trim().toUpperCase();
+  const session = await sessionRepo.findByCodeOrId(clean);
+  if (!session) return res.status(404).json({ error: 'Session not found' });
+
+  // Identify authenticated user optionally from Bearer token
+  let userId = null;
+  const authHeader = req.headers['authorization'];
+  if (authHeader?.startsWith('Bearer ')) {
     try {
-      await Session.create(newSession);
+      const decoded = verifyTokenValue(authHeader.split(' ')[1]);
+      userId = decoded?.id || null;
     } catch {}
   }
 
-  return res.status(201).json(newSession);
-});
-
-// POST /api/sessions/:code/join (Participant join via PIN)
-router.post('/:code/join', async (req, res) => {
-  const clean = req.params.code.trim().toUpperCase();
-  const session = liveSessions[clean];
-  if (!session) return res.status(404).json({ error: 'Session not found' });
-
   const { name, avatar, email } = req.body;
-  const participantId = 'p_' + Math.random().toString(36).substring(2, 9);
+  const participantId = `p_${nanoid(7)}`;
 
   const participant = {
     id: participantId,
+    userId,
     name: String(name || 'Participant').slice(0, 60),
     avatar: avatar || '🚀',
-    email: email || `${(name || 'user').toLowerCase().replace(/\s+/g, '.')}@acmecloud.internal`,
+    email: email || `${String(name || 'user').toLowerCase().replace(/\s+/g, '.')}@acmecloud.internal`,
     score: 0,
     streak: 0,
     accuracyPercent: 0,
@@ -92,91 +252,209 @@ router.post('/:code/join', async (req, res) => {
     joinedAt: new Date().toISOString(),
   };
 
-  session.participants[participantId] = participant;
+  // Atomic per-participant $set so concurrent joins never overwrite each other
+  const updatedSession = await sessionRepo.upsertParticipant(clean, participantId, participant);
+  if (!updatedSession) return res.status(404).json({ error: 'Session not found' });
 
-  if (getDbStatus()) {
-    try {
-      await Session.findOneAndUpdate({ joinCode: clean }, { participants: session.participants });
-    } catch {}
-  }
+  const playerToken = generatePlayerToken({ code: clean, pid: participantId, userId });
 
-  return res.json({ success: true, session, participantId, participant });
+  return res.json({
+    success: true,
+    playerToken,
+    participantId,
+    participant: toPublicParticipant(participant, { includeAnswers: true }),
+    session: serializeSessionForPublic(updatedSession),
+  });
 });
 
-// POST /api/sessions/:code/answer (Server-side graded answer submission)
+// POST /api/sessions/:code/answer (Strict playerToken verification + atomic per-player write)
 router.post('/:code/answer', async (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
-  const session = liveSessions[clean];
-  if (!session) return res.status(404).json({ error: 'Session not found' });
+  const rawPlayerToken =
+    req.headers['x-player-token'] ||
+    req.body.playerToken ||
+    (req.headers['authorization']?.startsWith('Bearer ') ? req.headers['authorization'].split(' ')[1] : null);
 
-  const { participantId, questionId, selectedOptionIds = [], textAnswer = '', timeSpentSeconds = 10 } = req.body;
-  const participant = session.participants[participantId];
-  if (!participant) return res.status(404).json({ error: 'Participant not in session' });
-
-  // Prevent duplicate submission for the same question
-  if (participant.answers[questionId]) {
-    return res.status(409).json({ error: 'Answer already submitted for this question', participant, session });
+  if (!rawPlayerToken) {
+    return res.status(401).json({
+      error: 'Player Token Required',
+      message: 'Join the session to obtain a valid playerToken before submitting answers.',
+    });
   }
 
-  const graded = gradeAnswer(session.resourceId, questionId, selectedOptionIds, textAnswer, timeSpentSeconds);
+  let decodedPlayer;
+  try {
+    decodedPlayer = verifyPlayerToken(rawPlayerToken);
+  } catch {
+    return res.status(401).json({ error: 'Invalid or expired playerToken' });
+  }
 
-  participant.answers[questionId] = {
+  if (decodedPlayer.code !== clean) {
+    return res.status(403).json({ error: 'playerToken does not match this session code' });
+  }
+
+  // Reject explicit attempt to spoof another participantId
+  if (req.body.participantId && req.body.participantId !== decodedPlayer.pid) {
+    return res.status(403).json({
+      error: 'Participant Spoofing Rejected',
+      message: 'You cannot submit answers for another participantId.',
+    });
+  }
+
+  const pid = decodedPlayer.pid;
+  const session = await sessionRepo.findByCodeOrId(clean);
+  if (!session) return res.status(404).json({ error: 'Session not found' });
+
+  if (session.status !== 'in_progress') {
+    return res.status(409).json({
+      error: session.status === 'completed' ? 'Session has ended' : 'Session has not started yet',
+    });
+  }
+
+  const participant = session.participants?.[pid];
+  if (!participant) return res.status(404).json({ error: 'Participant not in session' });
+
+  const {
+    questionId,
+    selectedOptionIds = [],
+    textAnswer = '',
+    orderedIds = [],
+    matchingPairs = {},
+    categoryAssignments = {},
+    timeSpentSeconds = 10,
+  } = req.body;
+  if (!questionId) return res.status(400).json({ error: 'questionId is required' });
+
+  if (participant.answers?.[questionId]) {
+    return res.status(409).json({ error: 'Answer already submitted for this question' });
+  }
+
+  const resource = await resourceRepo.findById(session.resourceId);
+  const questions = resource?.questions || [];
+  const question = questions.find((q) => q.id === questionId);
+  if (!question) return res.status(404).json({ error: 'Question not found in session resource' });
+
+  if (session.mode === 'live_instructor') {
+    const activeQ = questions[session.currentQuestionIndex || 0];
+    if (activeQ && activeQ.id !== questionId) {
+      return res.status(409).json({ error: 'Question is not the currently active instructor item' });
+    }
+  }
+
+  const graded = gradeQuestionResponse(
+    question,
+    { selectedOptionIds, textAnswer, orderedIds, matchingPairs, categoryAssignments },
+    { timeSpentSeconds }
+  );
+
+  const answerRecord = {
     questionId,
     selectedOptionIds,
     textAnswer,
-    isCorrect: graded.isCorrect,
+    orderedIds,
+    matchingPairs,
+    categoryAssignments,
+    isCorrect: graded.correct,
+    credit: graded.credit,
     pointsEarned: graded.pointsEarned,
+    needsManualGrading: graded.needsManualGrading,
     timeSpentSeconds: Number(timeSpentSeconds) || 10,
   };
 
-  participant.score += graded.pointsEarned;
-  if (graded.isCorrect) {
-    participant.streak += 1;
-  } else {
-    participant.streak = 0;
+  const priorAnswers = participant.answers || {};
+  const priorCorrect = Object.values(priorAnswers).filter((a) => a.isCorrect).length;
+  const answeredCount = Object.keys(priorAnswers).length + 1;
+  const correctCount = priorCorrect + (graded.correct ? 1 : 0);
+  const nextStreak = graded.correct ? (participant.streak || 0) + 1 : 0;
+  const nextAccuracyPercent = Math.round((correctCount / answeredCount) * 100);
+  const isFinished = answeredCount >= (questions.length || 1);
+
+  const updatedSession = await sessionRepo.recordParticipantAnswer(
+    clean,
+    pid,
+    questionId,
+    answerRecord,
+    {
+      pointsEarned: graded.pointsEarned,
+      nextStreak,
+      nextAccuracyPercent,
+      isFinished,
+    }
+  );
+
+  if (!updatedSession) {
+    return res.status(409).json({ error: 'Answer already submitted or session no longer active' });
   }
 
-  const answeredCount = Object.keys(participant.answers).length;
-  const correctCount = Object.values(participant.answers).filter((a) => a.isCorrect).length;
-  participant.accuracyPercent = Math.round((correctCount / answeredCount) * 100);
-
-  return res.json({ success: true, isCorrect: graded.isCorrect, pointsEarned: graded.pointsEarned, participant, session });
+  return res.json({
+    success: true,
+    isCorrect: graded.correct,
+    credit: graded.credit,
+    pointsEarned: graded.pointsEarned,
+    needsManualGrading: graded.needsManualGrading,
+    participant: updatedSession.participants?.[pid],
+    session: serializeSessionForPublic(updatedSession),
+  });
 });
 
-// POST /api/sessions/:code/advance (RBAC: Admin & Trainer only)
-router.post('/:code/advance', authenticateToken, requireRoles('admin', 'trainer'), (req, res) => {
+// POST /api/sessions/:code/start (RBAC: Admin, Trainer, Teacher)
+router.post('/:code/start', authenticateToken, requireRoles('admin', 'trainer', 'teacher'), async (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
-  const session = liveSessions[clean];
+  const session = await sessionRepo.findByCodeOrId(clean);
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
-  session.status = 'in_progress';
-  session.currentQuestionIndex += 1;
-  session.showQuestionAnswers = false;
-  session.showLeaderboard = false;
-
-  return res.json({ success: true, session });
+  const updated = await sessionRepo.updateFields(clean, {
+    status: 'in_progress',
+    currentQuestionIndex: 0,
+    showQuestionAnswers: false,
+    showLeaderboard: false,
+    startedAt: session.startedAt || new Date().toISOString(),
+  });
+  return res.json({ success: true, session: updated });
 });
 
-// POST /api/sessions/:code/reveal (RBAC: Admin & Trainer only)
-router.post('/:code/reveal', authenticateToken, requireRoles('admin', 'trainer'), (req, res) => {
+// POST /api/sessions/:code/advance (RBAC: Admin, Trainer, Teacher)
+router.post('/:code/advance', authenticateToken, requireRoles('admin', 'trainer', 'teacher'), async (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
-  const session = liveSessions[clean];
+  const session = await sessionRepo.findByCodeOrId(clean);
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
-  session.showQuestionAnswers = !session.showQuestionAnswers;
-  return res.json({ success: true, session });
+  const nextIndex = session.status === 'waiting' ? 0 : (session.currentQuestionIndex || 0) + 1;
+  const updated = await sessionRepo.updateFields(clean, {
+    status: 'in_progress',
+    currentQuestionIndex: nextIndex,
+    showQuestionAnswers: false,
+    showLeaderboard: false,
+  });
+
+  return res.json({ success: true, session: updated });
 });
 
-// POST /api/sessions/:code/end (RBAC: Admin & Trainer only)
-router.post('/:code/end', authenticateToken, requireRoles('admin', 'trainer'), (req, res) => {
+// POST /api/sessions/:code/reveal (RBAC: Admin, Trainer, Teacher)
+router.post('/:code/reveal', authenticateToken, requireRoles('admin', 'trainer', 'teacher'), async (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
-  const session = liveSessions[clean];
+  const session = await sessionRepo.findByCodeOrId(clean);
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
-  session.status = 'completed';
-  session.endedAt = new Date().toISOString();
+  const updated = await sessionRepo.updateFields(clean, {
+    showQuestionAnswers: !session.showQuestionAnswers,
+  });
+  return res.json({ success: true, session: updated });
+});
 
-  return res.json({ success: true, session });
+// POST /api/sessions/:code/end (RBAC: Admin, Trainer, Teacher -> builds real Attempt + Report docs)
+router.post('/:code/end', authenticateToken, requireRoles('admin', 'trainer', 'teacher'), async (req, res) => {
+  const clean = req.params.code.trim().toUpperCase();
+  const session = await sessionRepo.findByCodeOrId(clean);
+  if (!session) return res.status(404).json({ error: 'Session not found' });
+
+  const updated = await sessionRepo.updateFields(clean, {
+    status: 'completed',
+    endedAt: new Date().toISOString(),
+  });
+
+  const report = await reportService.buildFromSession(updated);
+  return res.json({ success: true, session: updated, report });
 });
 
 export default router;

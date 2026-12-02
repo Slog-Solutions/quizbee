@@ -73,12 +73,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, subtitle, child
       <div className="p-3 border-t border-rose-100">
         <div className="flex items-center gap-3 p-2 rounded-xl hover:bg-rose-50/50 transition-colors">
           <img
-            src={currentUser.avatar}
-            alt={currentUser.name}
+            src={currentUser?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150'}
+            alt={currentUser?.name || 'Admin'}
             className="w-9 h-9 rounded-full object-cover border-2 border-rose-300"
           />
           <div className="flex-1 min-w-0">
-            <p className="text-xs font-bold text-[#3D172D] truncate">{currentUser.name}</p>
+            <p className="text-xs font-bold text-[#3D172D] truncate">{currentUser?.name || 'Admin'}</p>
             <p className="text-[10px] text-rose-700 font-bold uppercase tracking-wider truncate">
               Super Admin
             </p>

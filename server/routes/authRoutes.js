@@ -1,21 +1,73 @@
 import express from 'express';
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
-import { User } from '../models/User.js';
-import { getDbStatus } from '../config/db.js';
+import { userRepo } from '../repositories/userRepo.js';
+import { refreshTokenRepo } from '../repositories/refreshTokenRepo.js';
+import { auditRepo } from '../repositories/auditRepo.js';
 import { authenticateToken, requireRoles, generateToken } from '../middleware/auth.js';
-import { recordAuditEvent } from '../utils/auditStore.js';
-import { store } from '../services/dataStore.js';
+import { ROLE_PORTAL, ALL_ROLES } from '../../shared/roles.ts';
+import { ROLE_PERMISSIONS } from '../../shared/permissions.ts';
 
 const router = express.Router();
 
+const REFRESH_COOKIE_NAME = 'qb_refresh';
+const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+const hashToken = (raw) => crypto.createHash('sha256').update(raw).digest('hex');
+
+const setRefreshCookie = (res, rawToken) => {
+  res.cookie(REFRESH_COOKIE_NAME, rawToken, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/api/auth',
+    maxAge: REFRESH_TTL_MS,
+  });
+};
+
+const clearRefreshCookie = (res) => {
+  res.clearCookie(REFRESH_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/api/auth',
+  });
+};
+
+const issueRefreshSession = async (res, userId, familyId = null) => {
+  const rawToken = crypto.randomBytes(40).toString('hex');
+  const tokenHash = hashToken(rawToken);
+  const newFamilyId = familyId || `fam_${crypto.randomBytes(8).toString('hex')}`;
+  await refreshTokenRepo.create({
+    tokenHash,
+    userId,
+    familyId: newFamilyId,
+    expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
+  });
+  setRefreshCookie(res, rawToken);
+  return { rawToken, tokenHash, familyId: newFamilyId };
+};
+
+const sanitizeUser = (u) => ({
+  id: u.id,
+  name: u.name,
+  email: u.email,
+  role: u.role,
+  avatar: u.avatar,
+  organizationId: u.organizationId,
+  organizationName: u.organizationName,
+  department: u.department,
+  jobTitle: u.jobTitle,
+  status: u.status || 'Active',
+});
+
 /**
  * POST /api/auth/login
- * Strict credential check with email / login ID and password
  */
 router.post('/login', async (req, res) => {
   const { loginId, email, password } = req.body;
-  const identifier = (email || loginId || '').trim().toLowerCase();
-  const providedPassword = (password || '').trim();
+  const identifier = String(email || loginId || '').trim().toLowerCase();
+  const providedPassword = String(password || '').trim();
 
   if (!identifier || !providedPassword) {
     return res.status(400).json({
@@ -24,29 +76,7 @@ router.post('/login', async (req, res) => {
     });
   }
 
-  // Find user by email, alternateEmail, loginId, or id
-  let user = store.users.find(
-    (u) =>
-      u.email.toLowerCase() === identifier ||
-      (u.alternateEmail && u.alternateEmail.toLowerCase() === identifier) ||
-      (u.loginId && u.loginId.toLowerCase() === identifier) ||
-      u.id.toLowerCase() === identifier
-  );
-
-  // If connected to MongoDB, query database
-  if (getDbStatus()) {
-    try {
-      const dbUser = await User.findOne({
-        $or: [{ email: identifier }, { id: identifier }],
-      });
-      if (dbUser) {
-        user = dbUser;
-      }
-    } catch (err) {
-      console.warn('DB lookup failed, using fallback:', err.message);
-    }
-  }
-
+  const user = await userRepo.findByIdentifier(identifier);
   if (!user) {
     return res.status(401).json({
       error: 'Invalid Credentials',
@@ -54,17 +84,9 @@ router.post('/login', async (req, res) => {
     });
   }
 
-  // Password verification (strict bcrypt check)
-  let isPasswordValid = false;
-  if (user.passwordHash) {
-    isPasswordValid = await bcrypt.compare(providedPassword, user.passwordHash);
-  } else if (typeof user.comparePassword === 'function') {
-    isPasswordValid = await user.comparePassword(providedPassword);
-  }
-
+  const isPasswordValid = await user.comparePassword(providedPassword);
   if (!isPasswordValid) {
-    console.warn(`\x1b[31m[Auth Failed]\x1b[0m Invalid password attempt for: ${identifier}`);
-    recordAuditEvent({
+    await auditRepo.record({
       event: 'Failed Auth Attempt',
       details: `Invalid password attempt for ${identifier}`,
       actor: identifier,
@@ -78,24 +100,11 @@ router.post('/login', async (req, res) => {
     });
   }
 
-  // Create JWT token with user's role payload
   const token = generateToken(user);
+  await issueRefreshSession(res, user.id);
 
-  // Strip sensitive fields
-  const safeUser = {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-    avatar: user.avatar,
-    organizationId: user.organizationId,
-    organizationName: user.organizationName,
-    department: user.department,
-    jobTitle: user.jobTitle,
-  };
-
-  console.log(`\x1b[32m[Auth Success]\x1b[0m ${safeUser.name} (${safeUser.email}) logged in as [${safeUser.role.toUpperCase()}]`);
-  recordAuditEvent({
+  const safeUser = sanitizeUser(user);
+  await auditRepo.record({
     event: 'User Sign-In',
     details: `${safeUser.name} (${safeUser.email}) authenticated as [${safeUser.role}]`,
     actor: safeUser.email,
@@ -108,126 +117,138 @@ router.post('/login', async (req, res) => {
     success: true,
     token,
     user: safeUser,
-    rolePortal: getRoleDefaultPortal(safeUser.role),
+    permissions: ROLE_PERMISSIONS[safeUser.role] || [],
+    rolePortal: ROLE_PORTAL[safeUser.role] || '/learn',
   });
 });
 
 /**
- * Helper to determine default landing portal for a role
+ * POST /api/auth/refresh
+ * Rotates refresh token; revokes whole family if a revoked token is reused.
  */
-function getRoleDefaultPortal(role) {
-  switch (role) {
-    case 'admin':
-      return '/admin';
-    case 'trainer':
-      return '/trainer';
-    case 'manager':
-      return '/manager';
-    case 'learner':
-      return '/learn';
-    default:
-      return '/learn';
+router.post('/refresh', async (req, res) => {
+  const rawToken = req.cookies?.[REFRESH_COOKIE_NAME];
+  if (!rawToken) {
+    return res.status(401).json({ error: 'No refresh token cookie provided' });
   }
-}
+
+  const tokenHash = hashToken(rawToken);
+  const stored = await refreshTokenRepo.findByTokenHash(tokenHash);
+
+  if (!stored) {
+    clearRefreshCookie(res);
+    return res.status(401).json({ error: 'Invalid refresh token' });
+  }
+
+  // Reuse detection!
+  if (stored.revokedAt) {
+    await refreshTokenRepo.revokeFamily(stored.familyId);
+    await auditRepo.record({
+      event: 'Refresh Token Reuse Detected',
+      details: `Revoked token family ${stored.familyId} for user ${stored.userId}`,
+      actor: stored.userId,
+      actorRole: 'unknown',
+      status: 'error',
+      ip: req.ip || 'unknown',
+    });
+    clearRefreshCookie(res);
+    return res.status(401).json({
+      error: 'Refresh Token Reused',
+      message: 'Security alert: refresh token reuse detected. Entire session family revoked.',
+    });
+  }
+
+  if (new Date(stored.expiresAt) < new Date()) {
+    clearRefreshCookie(res);
+    return res.status(401).json({ error: 'Refresh token expired' });
+  }
+
+  const user = await userRepo.findByIdSafe(stored.userId);
+  if (!user) {
+    clearRefreshCookie(res);
+    return res.status(401).json({ error: 'User no longer exists' });
+  }
+
+  // Rotate token in same family
+  const newRaw = crypto.randomBytes(40).toString('hex');
+  const newHash = hashToken(newRaw);
+  await refreshTokenRepo.markRotated(tokenHash, newHash);
+  await refreshTokenRepo.create({
+    tokenHash: newHash,
+    userId: user.id,
+    familyId: stored.familyId,
+    expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
+  });
+  setRefreshCookie(res, newRaw);
+
+  const accessToken = generateToken(user);
+  return res.json({
+    success: true,
+    token: accessToken,
+    user: sanitizeUser(user),
+    permissions: ROLE_PERMISSIONS[user.role] || [],
+    rolePortal: ROLE_PORTAL[user.role] || '/learn',
+  });
+});
+
+/**
+ * POST /api/auth/logout
+ */
+router.post('/logout', async (req, res) => {
+  const rawToken = req.cookies?.[REFRESH_COOKIE_NAME];
+  if (rawToken) {
+    const stored = await refreshTokenRepo.findByTokenHash(hashToken(rawToken));
+    if (stored) {
+      await refreshTokenRepo.revokeFamily(stored.familyId);
+    }
+  }
+  clearRefreshCookie(res);
+  return res.json({ success: true });
+});
 
 /**
  * GET /api/auth/me
- * Returns current authenticated user and role permissions
  */
 router.get('/me', authenticateToken, async (req, res) => {
-  const user = store.users.find((u) => u.id === req.user.id) || req.user;
-  const safeUser = {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-    avatar: user.avatar,
-    organizationId: user.organizationId,
-    organizationName: user.organizationName,
-    department: user.department,
-    jobTitle: user.jobTitle,
-  };
-
+  const user = (await userRepo.findByIdSafe(req.user.id)) || req.user;
   return res.json({
     authenticated: true,
-    user: safeUser,
-    permissions: getRolePermissions(safeUser.role),
-    rolePortal: getRoleDefaultPortal(safeUser.role),
+    user: sanitizeUser(user),
+    permissions: ROLE_PERMISSIONS[user.role] || [],
+    rolePortal: ROLE_PORTAL[user.role] || '/learn',
   });
 });
 
 /**
- * Permissions matrix for RBAC
- */
-function getRolePermissions(role) {
-  return {
-    canAccessAdminPortal: role === 'admin',
-    canManageBilling: role === 'admin',
-    canManageOrganizationMembers: role === 'admin',
-    canChangeUserRoles: role === 'admin',
-    canCreateContent: role === 'admin' || role === 'trainer',
-    canUseAiStudio: role === 'admin' || role === 'trainer',
-    canEditQuizzesAndLessons: role === 'admin' || role === 'trainer',
-    canHostLiveSessions: role === 'admin' || role === 'trainer',
-    canViewTeamCompliance: role === 'admin' || role === 'trainer' || role === 'manager',
-    canAssignActivitiesToTeam: role === 'admin' || role === 'manager',
-    canExportAuditCsv: role === 'admin' || role === 'trainer' || role === 'manager',
-    canParticipateInActivities: true,
-  };
-}
-
-/**
- * GET /api/auth/users
- * Protected: Admin and Manager only
+ * GET /api/auth/users (Admin & Manager only)
  */
 router.get('/users', authenticateToken, requireRoles('admin', 'manager'), async (req, res) => {
-  if (getDbStatus()) {
-    try {
-      const users = await User.find({}, '-password -passwordHash');
-      if (users && users.length > 0) return res.json(users);
-    } catch {}
-  }
-
-  const safeUsers = store.users.map((u) => ({
-    id: u.id,
-    name: u.name,
-    email: u.email,
-    role: u.role,
-    avatar: u.avatar,
-    organizationId: u.organizationId,
-    organizationName: u.organizationName,
-    department: u.department,
-    jobTitle: u.jobTitle,
-    status: u.status || 'Active',
-  }));
-
-  return res.json(safeUsers);
+  const users = await userRepo.findAllSafe();
+  return res.json(users.map(sanitizeUser));
 });
 
 /**
- * POST /api/auth/invite
- * Protected: Admin ONLY (Invite member with explicit role & department)
+ * POST /api/auth/invite (Admin ONLY)
  */
 router.post('/invite', authenticateToken, requireRoles('admin'), async (req, res) => {
   const { name, email, role = 'learner', department = 'Engineering', jobTitle = 'Team Member' } = req.body;
   if (!email) return res.status(400).json({ error: 'Corporate email is required' });
 
   const normalizedEmail = String(email).trim().toLowerCase();
-  const validRoles = ['admin', 'trainer', 'manager', 'learner'];
-  if (!validRoles.includes(role)) {
+  if (!ALL_ROLES.includes(role)) {
     return res.status(400).json({ error: 'Invalid role specified' });
   }
 
-  if (store.users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
+  const existing = await userRepo.findByIdentifier(normalizedEmail);
+  if (existing) {
     return res.status(409).json({ error: 'User with this email already exists' });
   }
 
-  const tempPasswordHash = await bcrypt.hash('Welcome@123', 10);
-  const invitedUser = {
-    id: 'usr_' + Math.random().toString(36).substring(2, 9),
+  const invitedUser = await userRepo.create({
+    id: 'usr_' + crypto.randomBytes(4).toString('hex'),
     name: name || normalizedEmail.split('@')[0].replace('.', ' '),
     email: normalizedEmail,
-    passwordHash: tempPasswordHash,
+    password: 'Welcome@123', // Hashed automatically by UserSchema pre('save')
     role,
     organizationId: req.user.organizationId || 'org_acme',
     organizationName: req.user.organizationName || 'Acme Technologies Inc.',
@@ -235,11 +256,9 @@ router.post('/invite', authenticateToken, requireRoles('admin'), async (req, res
     jobTitle,
     status: 'Pending Invite',
     avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-  };
+  });
 
-  store.users.push(invitedUser);
-
-  recordAuditEvent({
+  await auditRepo.record({
     event: 'Member Invited',
     details: `Admin ${req.user.email} invited ${invitedUser.email} as [${role}] in ${department}`,
     actor: req.user.email,
@@ -248,54 +267,30 @@ router.post('/invite', authenticateToken, requireRoles('admin'), async (req, res
     ip: req.ip || 'unknown',
   });
 
-  return res.status(201).json({
-    success: true,
-    user: {
-      id: invitedUser.id,
-      name: invitedUser.name,
-      email: invitedUser.email,
-      role: invitedUser.role,
-      department: invitedUser.department,
-      jobTitle: invitedUser.jobTitle,
-      status: invitedUser.status,
-      avatar: invitedUser.avatar,
-    },
-  });
+  return res.status(201).json({ success: true, user: sanitizeUser(invitedUser) });
 });
 
 /**
- * PATCH /api/auth/users/:id/role
- * Protected: Admin ONLY (Role promotion/demotion)
+ * PATCH /api/auth/users/:id/role (Admin ONLY)
  */
 router.patch('/users/:id/role', authenticateToken, requireRoles('admin'), async (req, res) => {
   const { newRole } = req.body;
-  const validRoles = ['admin', 'trainer', 'manager', 'learner'];
-
-  if (!validRoles.includes(newRole)) {
+  if (!ALL_ROLES.includes(newRole)) {
     return res.status(400).json({
       error: 'Invalid Role',
-      message: `Role must be one of: [${validRoles.join(', ')}]`,
+      message: `Role must be one of: [${ALL_ROLES.join(', ')}]`,
     });
   }
 
-  const user = store.users.find((u) => u.id === req.params.id);
-  if (!user) {
+  const existing = await userRepo.findByIdSafe(req.params.id);
+  if (!existing) {
     return res.status(404).json({ error: 'User not found' });
   }
 
-  const oldRole = user.role;
-  user.role = newRole;
-
-  if (getDbStatus()) {
-    try {
-      await User.findOneAndUpdate({ id: req.params.id }, { role: newRole });
-    } catch {}
-  }
-
-  console.log(`\x1b[33m[RBAC Role Changed]\x1b[0m Admin ${req.user.email} updated user ${user.email} from ${oldRole} -> ${newRole}`);
-  recordAuditEvent({
+  const updated = await userRepo.updateRole(req.params.id, newRole);
+  await auditRepo.record({
     event: 'Role Elevation / Update',
-    details: `Admin ${req.user.email} changed ${user.email} role from [${oldRole}] to [${newRole}]`,
+    details: `Admin ${req.user.email} changed ${existing.email} role from [${existing.role}] to [${newRole}]`,
     actor: req.user.email,
     actorRole: 'admin',
     status: 'success',
@@ -304,19 +299,14 @@ router.patch('/users/:id/role', authenticateToken, requireRoles('admin'), async 
 
   return res.json({
     success: true,
-    message: `User role updated successfully from ${oldRole} to ${newRole}`,
-    user: {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      role: user.role,
-    },
+    message: `User role updated successfully from ${existing.role} to ${newRole}`,
+    user: sanitizeUser(updated),
   });
 });
 
 /**
  * POST /api/auth/register
- * Security: Public registration ALWAYS assigns 'learner' role to prevent privilege escalation.
+ * Public signup strictly creates 'learner' (privilege escalation blocked).
  */
 router.post('/register', async (req, res) => {
   const { name, email, password, organizationName, department } = req.body;
@@ -326,34 +316,26 @@ router.post('/register', async (req, res) => {
   }
 
   const normalizedEmail = String(email).trim().toLowerCase();
-  const existing = store.users.find((u) => u.email.toLowerCase() === normalizedEmail);
+  const existing = await userRepo.findByIdentifier(normalizedEmail);
   if (existing) {
     return res.status(409).json({ error: 'An account with this email already exists' });
   }
 
-  const passwordHash = await bcrypt.hash(password, 10);
-  const newUser = {
-    id: 'usr_' + Math.random().toString(36).substring(2, 9),
+  const newUser = await userRepo.create({
+    id: 'usr_' + crypto.randomBytes(4).toString('hex'),
     name: String(name || 'Enterprise Learner').slice(0, 80),
     email: normalizedEmail,
-    passwordHash,
-    role: 'learner', // Strict least-privilege default
+    password: String(password),
+    role: 'learner',
     organizationName: organizationName || 'Acme Technologies Inc.',
     organizationId: 'org_acme',
     department: department || 'Engineering',
     jobTitle: 'Team Member',
+    status: 'Active',
     avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-  };
+  });
 
-  store.users.push(newUser);
-
-  if (getDbStatus()) {
-    try {
-      await User.create({ ...newUser, password });
-    } catch {}
-  }
-
-  recordAuditEvent({
+  await auditRepo.record({
     event: 'User Registered',
     details: `New learner account created: ${newUser.email}`,
     actor: newUser.email,
@@ -363,28 +345,17 @@ router.post('/register', async (req, res) => {
   });
 
   const token = generateToken(newUser);
+  await issueRefreshSession(res, newUser.id);
+
   return res.status(201).json({
     success: true,
     token,
-    user: {
-      id: newUser.id,
-      name: newUser.name,
-      email: newUser.email,
-      role: newUser.role,
-      avatar: newUser.avatar,
-      organizationId: newUser.organizationId,
-      organizationName: newUser.organizationName,
-      department: newUser.department,
-      jobTitle: newUser.jobTitle,
-    },
-    rolePortal: getRoleDefaultPortal(newUser.role),
+    user: sanitizeUser(newUser),
+    permissions: ROLE_PERMISSIONS[newUser.role] || [],
+    rolePortal: ROLE_PORTAL[newUser.role] || '/learn',
   });
 });
 
-/**
- * POST /api/auth/forgot-password
- * Returns generic response to prevent account enumeration
- */
 router.post('/forgot-password', (req, res) => {
   const { email } = req.body;
   if (!email) return res.status(400).json({ error: 'Email is required' });

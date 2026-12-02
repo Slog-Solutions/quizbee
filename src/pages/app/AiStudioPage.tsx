@@ -215,9 +215,9 @@ export const AiStudioPage: React.FC = () => {
     addToast({ type: 'info', title: 'Question Regenerated', message: 'Generated fresh distractors.' });
   };
 
-  const handleSaveToEditor = (status: 'draft' | 'published') => {
-    if (!generatedQuestions) return;
-    const newRes = addResource({
+  const handleSaveToEditor = async (status: 'draft' | 'published') => {
+    if (!generatedQuestions || !currentUser) return;
+    const newRes = await addResource({
       title: promptText || 'AI Generated Learning Module',
       description: `AI-generated ${outputType} based on ${sourceType}. Calibrated for ${targetAudience} (${difficulty} difficulty).`,
       type: outputType,
@@ -230,7 +230,9 @@ export const AiStudioPage: React.FC = () => {
       questions: generatedQuestions,
     });
 
-    navigate(`/trainer/editor/${newRes.id}`);
+    if (newRes) {
+      navigate(`/trainer/editor/${newRes.id}`);
+    }
   };
 
   return (
