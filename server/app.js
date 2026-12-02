@@ -63,6 +63,14 @@ export function createApp() {
     message: { error: 'Too Many Requests', message: 'Too many authentication attempts. Please try again later.' },
   });
 
+  const publicLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: isTest ? 1000 : 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too Many Requests', message: 'Too many requests. Please try again later.' },
+  });
+
   if (!isTest) {
     app.use((req, res, next) => {
       const start = Date.now();
@@ -105,8 +113,12 @@ export function createApp() {
   app.use('/api/manager', managerRoutes);
   app.use('/api/learn', learnerRoutes);
   app.use('/api/orgs', orgRoutes);
+  app.use('/api/classes/code', publicLimiter);
+  app.use('/api/classes/join-by-code', publicLimiter);
   app.use('/api/classes', classRoutes);
+  app.use('/api/invites', publicLimiter);
   app.use('/api/invites', inviteRoutes);
+  app.use('/api/demo-requests', publicLimiter);
   app.use('/api/demo-requests', demoRequestRoutes);
   app.use('/api/standards', standardRoutes);
   app.use('/api/student', studentRoutes);

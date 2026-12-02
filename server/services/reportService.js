@@ -100,6 +100,7 @@ export const reportService = {
     const reportDoc = await reportRepo.create({
       id: `rep_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`,
       sessionId: session.id,
+      hostId: session.hostId || undefined,
       resourceId: session.resourceId,
       resourceTitle: session.resourceTitle,
       resourceType: session.resourceType || 'quiz',

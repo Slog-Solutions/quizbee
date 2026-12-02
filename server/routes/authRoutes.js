@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import { userRepo } from '../repositories/userRepo.js';
 import { refreshTokenRepo } from '../repositories/refreshTokenRepo.js';
 import { auditRepo } from '../repositories/auditRepo.js';
-import { inviteRepo } from '../repositories/inviteRepo.js';
+import { createScopedInvite } from '../services/inviteService.js';
 import { organizationRepo } from '../repositories/organizationRepo.js';
 import { authenticateToken, generateToken } from '../middleware/auth.js';
 import { requirePermission, scopeFilter, canAccess } from '../auth/rbac.js';
@@ -243,59 +243,20 @@ router.get('/users', authenticateToken, requirePermission('org.users.read'), asy
  * POST /api/auth/invite (Permission: org.users.invite — creates secure time-limited Invite token)
  */
 router.post('/invite', authenticateToken, requirePermission('org.users.invite'), async (req, res) => {
-  const { name, email, role = 'learner', department = 'Engineering', jobTitle = 'Team Member', schoolId } = req.body;
-  if (!email) return res.status(400).json({ error: 'Work or school email is required' });
-
-  const normalizedEmail = String(email).trim().toLowerCase();
-  if (!ALL_ROLES.includes(role)) {
-    return res.status(400).json({ error: 'Invalid role specified' });
+  try {
+    const result = await createScopedInvite({
+      inviter: req.user,
+      scope: req.scope,
+      body: req.body,
+      ip: req.ip || 'unknown',
+    });
+    return res.status(201).json(result);
+  } catch (err) {
+    if (err.status) {
+      return res.status(err.status).json({ error: err.message });
+    }
+    throw err;
   }
-  if (req.user.role === 'school_admin' && ['admin', 'district_admin'].includes(role)) {
-    return res.status(403).json({ error: 'Forbidden: School admins cannot invite district or platform admins' });
-  }
-
-  const existing = await userRepo.findByIdentifier(normalizedEmail);
-  if (existing) {
-    return res.status(409).json({ error: 'User with this email already exists' });
-  }
-
-  const rawToken = `inv_${crypto.randomBytes(24).toString('hex')}`;
-  const targetSchoolId = schoolId || req.scope.schoolIds?.[0] || null;
-  const targetOrgId = targetSchoolId || req.scope.orgId || 'org_acme';
-
-  const invite = await inviteRepo.create({
-    id: `inv_${crypto.randomBytes(4).toString('hex')}`,
-    tokenHash: hashToken(rawToken),
-    email: normalizedEmail,
-    name: name || normalizedEmail.split('@')[0].replace('.', ' '),
-    role,
-    orgId: targetOrgId,
-    organizationName: req.user.organizationName || 'Acme Technologies Inc.',
-    schoolId: targetSchoolId,
-    districtId: req.scope.districtId || null,
-    department,
-    jobTitle,
-    invitedById: req.user.id,
-    status: 'pending',
-    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-  });
-
-  await auditRepo.record({
-    event: 'Member Invited',
-    details: `${req.user.email} issued [${role}] invite for ${normalizedEmail}`,
-    actor: req.user.email,
-    actorRole: req.user.role,
-    status: 'success',
-    ip: req.ip || 'unknown',
-  });
-
-  const { tokenHash: _omit, ...safeInvite } = invite;
-  return res.status(201).json({
-    success: true,
-    invite: safeInvite,
-    rawToken,
-    inviteUrl: `/invite/${rawToken}`,
-  });
 });
 
 /**
@@ -396,35 +357,25 @@ router.post('/register', async (req, res) => {
   let resolvedDistrictId = undefined;
 
   if (requestedRole === 'teacher') {
-    let schoolDoc = schoolId ? await organizationRepo.findById(schoolId) : null;
-    if (!schoolDoc && schoolName && String(schoolName).trim()) {
-      schoolDoc = await organizationRepo.create({
-        id: `org_sch_${crypto.randomBytes(4).toString('hex')}`,
-        name: String(schoolName).trim(),
-        type: 'school',
-        plan: 'free',
-      });
-    }
-    if (!schoolDoc) {
-      resolvedOrgId = `org_sch_ind_${crypto.randomBytes(4).toString('hex')}`;
-      resolvedOrgName = String(schoolName || organizationName || 'Independent Educator').trim();
-      await organizationRepo.create({
-        id: resolvedOrgId,
-        name: resolvedOrgName,
-        type: 'school',
-        plan: 'free',
-      });
-      resolvedSchoolIds = [resolvedOrgId];
-    } else {
-      resolvedOrgId = schoolDoc.id;
-      resolvedOrgName = schoolDoc.name;
-      resolvedSchoolIds = [schoolDoc.id];
-      resolvedDistrictId = schoolDoc.parentOrgId || undefined;
-    }
-  } else if (requestedRole === 'student') {
-    resolvedOrgId = schoolId || 'org_oakridge_high';
-    resolvedOrgName = schoolName || organizationName || 'Oakridge High School';
+    // Self-serve teacher registration always starts in an isolated free school workspace
+    // rather than attaching to an existing managed school without verification/invite.
+    resolvedOrgId = `org_sch_ind_${crypto.randomBytes(4).toString('hex')}`;
+    resolvedOrgName = String(schoolName || organizationName || 'Independent Educator')
+      .trim()
+      .slice(0, 120);
+    await organizationRepo.create({
+      id: resolvedOrgId,
+      name: resolvedOrgName,
+      type: 'school',
+      plan: 'free',
+    });
     resolvedSchoolIds = [resolvedOrgId];
+  } else if (requestedRole === 'student') {
+    // Self-serve student signups stay isolated until joining a class by code or admin invite.
+    resolvedOrgId = `org_stu_ind_${crypto.randomBytes(4).toString('hex')}`;
+    resolvedOrgName = 'Personal Learning Space';
+    resolvedSchoolIds = [];
+    resolvedDistrictId = undefined;
   }
 
   const newUser = await userRepo.create({

@@ -58,6 +58,22 @@ router.post('/join-by-code', async (req, res) => {
     } catch {}
   }
 
+  if (userDoc) {
+    if (userDoc.status === 'Suspended') {
+      return res.status(403).json({ error: 'Forbidden: Account is suspended' });
+    }
+    if (userDoc.role !== 'student') {
+      return res.status(403).json({
+        error: 'Forbidden: Only student accounts can join a class roster via class code',
+      });
+    }
+  }
+
+  const resolvedClassOrgId = cls.schoolId || cls.orgId;
+  if (!resolvedClassOrgId) {
+    return res.status(400).json({ error: 'Class is missing an organization scope' });
+  }
+
   if (!userDoc) {
     const cleanUsername = String(username || '').trim().toLowerCase();
     const cleanEmail = email ? String(email).trim().toLowerCase() : undefined;
@@ -88,10 +104,10 @@ router.post('/join-by-code', async (req, res) => {
       name: String(name || cleanUsername || 'Student').slice(0, 80),
       password: String(password),
       role: 'student',
-      orgId: cls.schoolId || cls.orgId || 'org_oakridge_high',
-      organizationId: cls.schoolId || cls.orgId || 'org_oakridge_high',
+      orgId: resolvedClassOrgId,
+      organizationId: resolvedClassOrgId,
       organizationName: school?.name || 'Quizbee School',
-      schoolIds: cls.schoolId ? [cls.schoolId] : [],
+      schoolIds: cls.schoolId ? [cls.schoolId] : [resolvedClassOrgId],
       districtId: cls.districtId || school?.parentOrgId || undefined,
       gradeLevel: gradeLevel || cls.gradeLevel || '8',
       isMinor: Boolean(isMinor),
@@ -104,6 +120,19 @@ router.post('/join-by-code', async (req, res) => {
 
     await studentProfileRepo.upsertForUser(userDoc.id, { avatar: '🐝', coins: 100, xp: 0 });
     await accommodationRepo.upsertForUser(userDoc.id, {});
+  } else if (cls.schoolId && !(userDoc.schoolIds || []).includes(cls.schoolId)) {
+    const nextSchoolIds = [...new Set([...(userDoc.schoolIds || []), cls.schoolId])];
+    const updates = { schoolIds: nextSchoolIds };
+    if (String(userDoc.orgId || '').startsWith('org_stu_ind_')) {
+      const school = await organizationRepo.findById(cls.schoolId);
+      updates.orgId = cls.schoolId;
+      updates.organizationId = cls.schoolId;
+      if (school?.name) updates.organizationName = school.name;
+      if (cls.districtId || school?.parentOrgId) {
+        updates.districtId = cls.districtId || school?.parentOrgId;
+      }
+    }
+    userDoc = await userRepo.updateById(userDoc.id, updates);
   }
 
   const updatedClass = await classRepo.addStudentToRoster(cls.id, {

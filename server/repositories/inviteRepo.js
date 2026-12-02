@@ -15,6 +15,29 @@ export const inviteRepo = {
     return doc.toObject();
   },
 
+  async claimPendingByTokenHash(tokenHash) {
+    if (!tokenHash) return null;
+    const now = new Date();
+    return Invite.findOneAndUpdate(
+      {
+        tokenHash,
+        status: 'pending',
+        $or: [{ expiresAt: { $gt: now } }, { expiresAt: null }, { expiresAt: { $exists: false } }],
+      },
+      { $set: { status: 'accepted', acceptedAt: now } },
+      { returnDocument: 'before', lean: true }
+    );
+  },
+
+  async restorePendingById(id) {
+    if (!id) return null;
+    return Invite.findOneAndUpdate(
+      { id, status: 'accepted' },
+      { $set: { status: 'pending' }, $unset: { acceptedAt: 1 } },
+      { returnDocument: 'after', lean: true }
+    );
+  },
+
   async markAccepted(id) {
     return Invite.findOneAndUpdate(
       { id },

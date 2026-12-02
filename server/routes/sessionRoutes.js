@@ -3,6 +3,7 @@ import { nanoid } from 'nanoid';
 import { sessionRepo } from '../repositories/sessionRepo.js';
 import { resourceRepo } from '../repositories/resourceRepo.js';
 import { assignmentRepo } from '../repositories/assignmentRepo.js';
+import { userRepo } from '../repositories/userRepo.js';
 import { reportService } from '../services/reportService.js';
 import { gradeQuestionResponse } from '../grading/index.js';
 import { toPublicResource, toPublicParticipant } from '../serializers/resource.js';
@@ -12,7 +13,7 @@ import {
   verifyPlayerToken,
   verifyTokenValue,
 } from '../middleware/auth.js';
-import { requirePermission, scopeFilter, canAccess } from '../auth/rbac.js';
+import { requirePermission, scopeFilter, canAccess, resolveScope } from '../auth/rbac.js';
 import { hasPermission } from '../../shared/permissions.ts';
 
 const router = express.Router();
@@ -43,22 +44,51 @@ router.get('/', authenticateToken, requirePermission('session.read'), async (req
   return res.json(list);
 });
 
-// GET /api/sessions/:code (Public session check; NEVER includes answer key)
+// GET /api/sessions/:code (Public session check; NEVER includes answer key unless verified in-scope DB host)
 router.get('/:code', async (req, res) => {
   const session = await sessionRepo.findByCodeOrId(req.params.code);
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
   const resource = await resourceRepo.findById(session.resourceId);
 
-  // If caller is authenticated host (session.host permission), return full session
   const authHeader = req.headers['authorization'];
   const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
   let isHost = false;
+  let callerId = null;
+
   if (bearerToken) {
     try {
       const decoded = verifyTokenValue(bearerToken);
-      if (hasPermission(decoded.role, 'session.host')) isHost = true;
+      if (decoded?.type !== 'player' && decoded?.id) {
+        const dbUser = await userRepo.findByIdSafe(decoded.id);
+        if (dbUser && dbUser.status !== 'Suspended') {
+          callerId = dbUser.id;
+          if (hasPermission(dbUser.role, 'session.host')) {
+            const scope = await resolveScope(dbUser);
+            if (canAccess(scope, session, 'session')) {
+              isHost = true;
+            }
+          }
+        }
+      }
     } catch {}
+  }
+
+  // Never leak solo learner self-play sessions to third parties
+  if (session.selfPlay && callerId !== session.hostId) {
+    let validPlayerSelf = false;
+    const rawPlayerToken = req.headers['x-player-token'];
+    if (rawPlayerToken) {
+      try {
+        const dp = verifyPlayerToken(rawPlayerToken);
+        if (dp.code === session.joinCode && session.participants?.[dp.pid]) {
+          validPlayerSelf = true;
+        }
+      } catch {}
+    }
+    if (!validPlayerSelf) {
+      return res.status(403).json({ error: 'Forbidden: Private self-play session' });
+    }
   }
 
   return res.json({
@@ -80,6 +110,9 @@ router.get('/:code', async (req, res) => {
 router.post('/', authenticateToken, requirePermission('session.host'), async (req, res) => {
   const { resourceId, mode, settings, resourceTitle, resourceType, classId } = req.body;
   const resource = resourceId ? await resourceRepo.findById(resourceId) : null;
+  if (resource && !canAccess(req.scope, resource, 'resource')) {
+    return res.status(403).json({ error: 'Forbidden: Resource outside your tenant scope' });
+  }
   const joinCode = generateJoinCode();
 
   const created = await sessionRepo.create({

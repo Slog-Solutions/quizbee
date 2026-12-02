@@ -19,7 +19,13 @@ export async function resolveScope(user) {
   const role = user.role;
   const track = EDUCATION_ROLE_SET.has(role) ? 'education' : 'corporate';
   const orgId = user.orgId || user.organizationId || 'org_acme';
-  const schoolIds = [...new Set([...(user.schoolIds || []), ...(role === 'school_admin' || role === 'teacher' || role === 'student' ? [orgId] : [])].filter(Boolean))];
+  const implicitSchoolIds =
+    role === 'school_admin' ||
+    role === 'teacher' ||
+    (role === 'student' && !String(orgId).startsWith('org_stu_ind_'))
+      ? [orgId]
+      : [];
+  const schoolIds = [...new Set([...(user.schoolIds || []), ...implicitSchoolIds].filter(Boolean))];
   const districtId = user.districtId || (role === 'district_admin' ? orgId : null);
 
   let childSchoolIds = [];
@@ -202,7 +208,7 @@ export function canAccess(scope, doc, entity) {
       return false;
     }
     if (entity === 'session' || entity === 'report') {
-      return doc.hostId === scope.userId || (doc.schoolId && scope.schoolIds.includes(doc.schoolId));
+      return doc.hostId === scope.userId;
     }
     if (entity === 'course') {
       return (doc.schoolId && scope.schoolIds.includes(doc.schoolId)) || doc.orgId === scope.orgId;

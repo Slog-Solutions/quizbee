@@ -23,6 +23,7 @@ const ReportSchema = new mongoose.Schema(
   {
     id: { type: String, required: true, unique: true },
     sessionId: { type: String, required: true },
+    hostId: { type: String, index: true },
     resourceId: { type: String, required: true },
     resourceTitle: { type: String, required: true },
     resourceType: { type: String, default: 'quiz' },

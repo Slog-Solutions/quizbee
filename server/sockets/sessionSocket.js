@@ -1,11 +1,12 @@
 import { verifyTokenValue, verifyPlayerToken } from '../middleware/auth.js';
 import { sessionRepo } from '../repositories/sessionRepo.js';
 import { resourceRepo } from '../repositories/resourceRepo.js';
+import { userRepo } from '../repositories/userRepo.js';
 import { reportService } from '../services/reportService.js';
 import { gradeQuestionResponse } from '../grading/index.js';
 import { toPublicResource, toPublicParticipant } from '../serializers/resource.js';
-
-const HOST_ROLES = new Set(['admin', 'trainer', 'teacher', 'school_admin', 'district_admin']);
+import { canAccess, resolveScope } from '../auth/rbac.js';
+import { hasPermission } from '../../shared/permissions.ts';
 
 const buildHostView = (session, resource) => ({
   ...session,
@@ -66,7 +67,24 @@ export const initSessionSocket = (io) => {
     next();
   });
 
-  const isHostAuthorized = (socket) => Boolean(socket.user && HOST_ROLES.has(socket.user.role));
+  const authorizeHostAction = async (socket, session) => {
+    const userId = socket.user?.id;
+    if (!userId) {
+      socket.emit('session:error', { error: '403 Forbidden: Host clearance required' });
+      return null;
+    }
+    const dbUser = await userRepo.findByIdSafe(userId);
+    if (!dbUser || dbUser.status === 'Suspended' || !hasPermission(dbUser.role, 'session.host')) {
+      socket.emit('session:error', { error: '403 Forbidden: Host clearance required' });
+      return null;
+    }
+    const scope = await resolveScope(dbUser);
+    if (!canAccess(scope, session, 'session')) {
+      socket.emit('session:error', { error: '403 Forbidden: Session belongs to another teacher or tenant' });
+      return null;
+    }
+    return { dbUser, scope };
+  };
 
   const safeHandler = (socket, handlerName, fn) => async (...args) => {
     try {
@@ -103,9 +121,8 @@ export const initSessionSocket = (io) => {
       socket.sessionCode = code;
 
       if (role === 'host') {
-        if (!isHostAuthorized(socket)) {
-          return socket.emit('session:error', { error: '403 Forbidden: Host clearance required' });
-        }
+        const auth = await authorizeHostAction(socket, session);
+        if (!auth) return;
         socket.userRole = 'host';
         socket.join(`session:${code}:host`);
         return socket.emit('host:state', buildHostView(session, resource));
@@ -125,10 +142,11 @@ export const initSessionSocket = (io) => {
     socket.on(
       'start-session',
       safeHandler(socket, 'start-session', async ({ sessionCode } = {}) => {
-        if (!isHostAuthorized(socket)) {
-          return socket.emit('session:error', { error: '403 Forbidden: Host clearance required' });
-        }
         const code = String(sessionCode || socket.sessionCode || '').toUpperCase().trim();
+        const session = await sessionRepo.findByCodeOrId(code);
+        if (!session) return socket.emit('session:error', { error: 'Session not found' });
+        if (!(await authorizeHostAction(socket, session))) return;
+
         const updated = await sessionRepo.updateFields(code, {
           status: 'in_progress',
           currentQuestionIndex: 0,
@@ -256,12 +274,10 @@ export const initSessionSocket = (io) => {
     socket.on(
       'reveal-answers',
       safeHandler(socket, 'reveal-answers', async ({ sessionCode } = {}) => {
-        if (!isHostAuthorized(socket)) {
-          return socket.emit('session:error', { error: '403 Forbidden: Host clearance required' });
-        }
         const code = String(sessionCode || socket.sessionCode || '').toUpperCase().trim();
         const session = await sessionRepo.findByCodeOrId(code);
-        if (!session) return;
+        if (!session) return socket.emit('session:error', { error: 'Session not found' });
+        if (!(await authorizeHostAction(socket, session))) return;
 
         const updated = await sessionRepo.updateFields(code, {
           showQuestionAnswers: !session.showQuestionAnswers,
@@ -273,12 +289,10 @@ export const initSessionSocket = (io) => {
     socket.on(
       'show-leaderboard',
       safeHandler(socket, 'show-leaderboard', async ({ sessionCode } = {}) => {
-        if (!isHostAuthorized(socket)) {
-          return socket.emit('session:error', { error: '403 Forbidden: Host clearance required' });
-        }
         const code = String(sessionCode || socket.sessionCode || '').toUpperCase().trim();
         const session = await sessionRepo.findByCodeOrId(code);
-        if (!session) return;
+        if (!session) return socket.emit('session:error', { error: 'Session not found' });
+        if (!(await authorizeHostAction(socket, session))) return;
 
         const updated = await sessionRepo.updateFields(code, {
           showLeaderboard: !session.showLeaderboard,
@@ -290,12 +304,10 @@ export const initSessionSocket = (io) => {
     socket.on(
       'advance-question',
       safeHandler(socket, 'advance-question', async ({ sessionCode } = {}) => {
-        if (!isHostAuthorized(socket)) {
-          return socket.emit('session:error', { error: '403 Forbidden: Host clearance required' });
-        }
         const code = String(sessionCode || socket.sessionCode || '').toUpperCase().trim();
         const session = await sessionRepo.findByCodeOrId(code);
-        if (!session) return;
+        if (!session) return socket.emit('session:error', { error: 'Session not found' });
+        if (!(await authorizeHostAction(socket, session))) return;
 
         const nextIndex = session.status === 'waiting' ? 0 : (session.currentQuestionIndex || 0) + 1;
         const updated = await sessionRepo.updateFields(code, {
@@ -311,10 +323,11 @@ export const initSessionSocket = (io) => {
     socket.on(
       'end-session',
       safeHandler(socket, 'end-session', async ({ sessionCode } = {}) => {
-        if (!isHostAuthorized(socket)) {
-          return socket.emit('session:error', { error: '403 Forbidden: Host clearance required' });
-        }
         const code = String(sessionCode || socket.sessionCode || '').toUpperCase().trim();
+        const session = await sessionRepo.findByCodeOrId(code);
+        if (!session) return socket.emit('session:error', { error: 'Session not found' });
+        if (!(await authorizeHostAction(socket, session))) return;
+
         const updated = await sessionRepo.updateFields(code, {
           status: 'completed',
           endedAt: new Date().toISOString(),

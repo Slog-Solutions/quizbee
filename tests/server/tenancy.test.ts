@@ -1,7 +1,19 @@
+import http from 'http';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import request from 'supertest';
-import { startTestDb, resetTestDb, stopTestDb, buildTestApp, loginAgent } from './helpers';
+import { Server as SocketIOServer } from 'socket.io';
+import { io as ioClient } from 'socket.io-client';
+import {
+  startTestDb,
+  resetTestDb,
+  stopTestDb,
+  buildTestApp,
+  loginAgent,
+  containsKeyDeep,
+} from './helpers';
+import { initSessionSocket } from '../../server/sockets/sessionSocket.js';
 import { User } from '../../server/models/User.js';
+import { Class } from '../../server/models/Class.js';
 
 describe('Phase 2: Multi-Tenancy Scoping, 8 Demo Portals, Invites & Education Signup', () => {
   const app = buildTestApp();
@@ -216,5 +228,292 @@ describe('Phase 2: Multi-Tenancy Scoping, 8 Demo Portals, Invites & Education Si
       password: 'AnotherPassword@2026',
     });
     expect(replayAccept.status).toBe(410);
+  });
+
+  it('blocks cross-tenant and peer teachers from session answer keys, socket host control, and reports', async () => {
+    const { token: schoolAdminToken } = await loginAgent(app, 'schooladmin@quizbee.com', 'SchoolAdmin@123');
+    const { token: teacherAToken } = await loginAgent(app, 'teacher@quizbee.com', 'Teacher@123');
+    const { token: teacherBToken } = await loginAgent(app, 'teacher2@quizbee.com', 'Teacher@123');
+    const { token: corpTrainerToken } = await loginAgent(app, 'trainer@quizbee.com', 'Trainer@123');
+
+    // Create a same-school peer teacher inside Oakridge High
+    const peerInv = await request(app)
+      .post('/api/invites')
+      .set('Authorization', `Bearer ${schoolAdminToken}`)
+      .send({
+        name: 'Oakridge Peer Teacher',
+        email: 'peer.oak@oakridge.edu',
+        role: 'teacher',
+        schoolId: 'org_oakridge_high',
+      });
+    expect(peerInv.status).toBe(201);
+    const peerAccept = await request(app)
+      .post(`/api/invites/${peerInv.body.rawToken}/accept`)
+      .send({ password: 'PeerPassword@123' });
+    expect(peerAccept.status).toBe(201);
+    const peerTeacherToken = peerAccept.body.token;
+
+    // Teacher A creates a live session
+    const sessRes = await request(app)
+      .post('/api/sessions')
+      .set('Authorization', `Bearer ${teacherAToken}`)
+      .send({ resourceId: 'res_edu_bio_1', mode: 'live_instructor' });
+    expect(sessRes.status).toBe(201);
+    const joinCode = sessRes.body.joinCode;
+
+    // 1. GET /api/sessions/:code exposes answer key ONLY to Teacher A
+    const hostView = await request(app)
+      .get(`/api/sessions/${joinCode}`)
+      .set('Authorization', `Bearer ${teacherAToken}`);
+    expect(hostView.status).toBe(200);
+    expect(hostView.body.resource.questions[0].options.some((o: any) => o.isCorrect === true)).toBe(true);
+
+    for (const outsiderToken of [peerTeacherToken, teacherBToken, corpTrainerToken]) {
+      const res = await request(app)
+        .get(`/api/sessions/${joinCode}`)
+        .set('Authorization', `Bearer ${outsiderToken}`);
+      expect(res.status).toBe(200);
+      expect(containsKeyDeep(res.body, ['isCorrect', 'answerKey'])).toBeNull();
+    }
+
+    // 2. Socket.IO host hijack blocked for peer teacher, cross-school teacher, and corporate trainer;
+    //    AND demoting/suspending host in DB revokes active socket privileges immediately.
+    const httpServer = http.createServer(app);
+    const io = new SocketIOServer(httpServer, { cors: { origin: '*' } });
+    initSessionSocket(io);
+    await new Promise<void>((resolve) => httpServer.listen(0, resolve));
+    const port = (httpServer.address() as any).port;
+
+    const connectClient = (token: string) =>
+      ioClient(`http://127.0.0.1:${port}`, { auth: { token }, transports: ['websocket'] });
+
+    const teacherASock = connectClient(teacherAToken);
+    const peerSock = connectClient(peerTeacherToken);
+    const teacherBSock = connectClient(teacherBToken);
+    const trainerSock = connectClient(corpTrainerToken);
+
+    const expectSocketError = (sock: any, eventName: string, payload: any) =>
+      new Promise<any>((resolve, reject) => {
+        let settled = false;
+        const onHostState = () => {
+          settled = true;
+          sock.off('session:error', onErr);
+          reject(new Error('Unauthorized socket unexpectedly received host:state'));
+        };
+        const onErr = (err: any) => {
+          settled = true;
+          sock.off('host:state', onHostState);
+          resolve(err);
+        };
+        sock.once('host:state', onHostState);
+        sock.once('session:error', onErr);
+        sock.emit(eventName, payload);
+        setTimeout(() => {
+          if (!settled) {
+            sock.off('host:state', onHostState);
+            sock.off('session:error', onErr);
+            reject(new Error(`Timed out waiting for session:error on ${eventName}`));
+          }
+        }, 3000);
+      });
+
+    try {
+      for (const sock of [peerSock, teacherBSock, trainerSock]) {
+        const joinErr = await expectSocketError(sock, 'join-session', { sessionCode: joinCode, role: 'host' });
+        expect(joinErr.error).toMatch(/403|Forbidden/i);
+        const startErr = await expectSocketError(sock, 'start-session', { sessionCode: joinCode });
+        expect(startErr.error).toMatch(/403|Forbidden/i);
+      }
+
+      // Verify session status is still waiting
+      const stillWaiting = await request(app).get(`/api/sessions/${joinCode}`);
+      expect(stillWaiting.body.status).toBe('waiting');
+
+      // Teacher A joins cleanly as host
+      const hostState = await new Promise<any>((resolve, reject) => {
+        teacherASock.once('host:state', resolve);
+        teacherASock.once('session:error', (e: any) => reject(new Error(e.error)));
+        teacherASock.emit('join-session', { sessionCode: joinCode, role: 'host' });
+      });
+      expect(hostState.joinCode).toBe(joinCode);
+      expect(hostState.resource.questions[0].options.some((o: any) => o.isCorrect === true)).toBe(true);
+
+      // Demote Teacher A in MongoDB while socket remains connected -> next host event rejected
+      await User.updateOne({ id: 'usr_teacher_1' }, { $set: { role: 'student' } });
+      const demotedErr = await expectSocketError(teacherASock, 'start-session', { sessionCode: joinCode });
+      expect(demotedErr.error).toMatch(/403|Forbidden/i);
+
+      await User.updateOne({ id: 'usr_teacher_1' }, { $set: { role: 'teacher' } });
+    } finally {
+      teacherASock.disconnect();
+      peerSock.disconnect();
+      teacherBSock.disconnect();
+      trainerSock.disconnect();
+      await new Promise<void>((resolve) => io.close(() => resolve()));
+    }
+
+    // 3. End session -> Teacher A and School Admin read report; peer teacher & Teacher B are blocked (403)
+    const endRes = await request(app)
+      .post(`/api/sessions/${joinCode}/end`)
+      .set('Authorization', `Bearer ${teacherAToken}`);
+    expect(endRes.status).toBe(200);
+    const reportId = endRes.body.report.id;
+
+    expect(
+      (await request(app).get(`/api/reports/${reportId}`).set('Authorization', `Bearer ${teacherAToken}`)).status
+    ).toBe(200);
+    expect(
+      (await request(app).get(`/api/reports/${reportId}`).set('Authorization', `Bearer ${schoolAdminToken}`)).status
+    ).toBe(200);
+    expect(
+      (await request(app).get(`/api/reports/${reportId}`).set('Authorization', `Bearer ${peerTeacherToken}`)).status
+    ).toBe(403);
+    expect(
+      (await request(app).get(`/api/reports/${reportId}`).set('Authorization', `Bearer ${teacherBToken}`)).status
+    ).toBe(403);
+  });
+
+  it('enforces cross-tenant/track bounds on invites and rejects concurrent invite replay atomically', async () => {
+    const { token: schoolAdminToken } = await loginAgent(app, 'schooladmin@quizbee.com', 'SchoolAdmin@123');
+    const { token: districtAdminToken } = await loginAgent(app, 'districtadmin@quizbee.com', 'DistrictAdmin@123');
+    const { token: corpAdminToken } = await loginAgent(app, 'admin@quizbee.com', 'Admin@123');
+
+    // School admin cannot cross into Maple Middle or Corporate Acme, nor invite admin/district_admin/manager
+    for (const [endpoint, body] of [
+      ['/api/invites', { email: 'x1@maple.edu', role: 'teacher', schoolId: 'org_maple_middle' }],
+      ['/api/auth/invite', { email: 'x2@maple.edu', role: 'teacher', schoolId: 'org_maple_middle' }],
+      ['/api/invites', { email: 'x3@acme.com', role: 'teacher', schoolId: 'org_acme' }],
+      ['/api/invites', { email: 'x4@oak.edu', role: 'admin' }],
+      ['/api/invites', { email: 'x5@oak.edu', role: 'district_admin' }],
+      ['/api/invites', { email: 'x6@oak.edu', role: 'manager' }],
+    ] as const) {
+      const r = await request(app)
+        .post(endpoint)
+        .set('Authorization', `Bearer ${schoolAdminToken}`)
+        .send(body);
+      expect(r.status).toBe(403);
+    }
+
+    // District admin cannot invite corporate/platform admin or pass org_acme
+    for (const body of [
+      { email: 'd1@oakusd.edu', role: 'admin' },
+      { email: 'd2@oakusd.edu', role: 'trainer' },
+      { email: 'd3@acme.com', role: 'teacher', schoolId: 'org_acme' },
+    ]) {
+      const r = await request(app)
+        .post('/api/invites')
+        .set('Authorization', `Bearer ${districtAdminToken}`)
+        .send(body);
+      expect(r.status).toBe(403);
+    }
+
+    // District admin CAN invite into a child school within their district
+    const validDistInv = await request(app)
+      .post('/api/invites')
+      .set('Authorization', `Bearer ${districtAdminToken}`)
+      .send({
+        name: 'Maple New Teacher',
+        email: 'maple.new@oakridgeusd.edu',
+        role: 'teacher',
+        schoolId: 'org_maple_middle',
+      });
+    expect(validDistInv.status).toBe(201);
+    expect(validDistInv.body.invite.schoolId).toBe('org_maple_middle');
+    expect(validDistInv.body.invite.districtId).toBe('org_oakridge_district');
+    expect(validDistInv.body.invite.organizationName).toBe('Maple Creek Middle School');
+
+    // Corporate admin cannot invite education roles or attach schoolId
+    expect(
+      (
+        await request(app)
+          .post('/api/invites')
+          .set('Authorization', `Bearer ${corpAdminToken}`)
+          .send({ email: 'c1@acme.com', role: 'teacher' })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .post('/api/invites')
+          .set('Authorization', `Bearer ${corpAdminToken}`)
+          .send({ email: 'c2@acme.com', role: 'learner', schoolId: 'org_oakridge_high' })
+      ).status
+    ).toBe(403);
+
+    // Concurrent acceptance of one invite must produce exactly one 201 and one 410 (never 500)
+    const token = validDistInv.body.rawToken;
+    const [r1, r2] = await Promise.all([
+      request(app).post(`/api/invites/${token}/accept`).send({ password: 'Password@123' }),
+      request(app).post(`/api/invites/${token}/accept`).send({ password: 'Password@123' }),
+    ]);
+    expect([r1.status, r2.status].sort((a, b) => a - b)).toEqual([201, 410]);
+  });
+
+  it('isolates self-registered teachers/students from Oakridge High and rejects non-student join-by-code callers', async () => {
+    // 1. Self-registered teacher spoofing schoolId='org_oakridge_high' gets isolated org & zero school access
+    const rogueTeacher = await request(app).post('/api/auth/register').send({
+      name: 'Rogue Teacher',
+      email: 'rogue.teacher@external.edu',
+      password: 'Password@123',
+      role: 'teacher',
+      schoolId: 'org_oakridge_high',
+    });
+    expect(rogueTeacher.status).toBe(201);
+    expect(rogueTeacher.body.user.orgId).toMatch(/^org_sch_ind_/);
+    expect(rogueTeacher.body.user.schoolIds).not.toContain('org_oakridge_high');
+    expect(rogueTeacher.body.user.districtId).toBeFalsy();
+
+    const rogueToken = rogueTeacher.body.token;
+    const readSchoolRes = await request(app)
+      .get('/api/resources/res_edu_bio_1')
+      .set('Authorization', `Bearer ${rogueToken}`);
+    expect(readSchoolRes.status).toBe(403);
+
+    const rogueClasses = await request(app)
+      .get('/api/classes')
+      .set('Authorization', `Bearer ${rogueToken}`);
+    expect(rogueClasses.status).toBe(200);
+    expect(rogueClasses.body).toEqual([]);
+
+    // 2. Self-registered student cannot attach to Oakridge High by default or via schoolId
+    const selfStudent = await request(app).post('/api/auth/register').send({
+      name: 'Self Student',
+      email: 'self.student@external.edu',
+      password: 'Password@123',
+      role: 'student',
+      schoolId: 'org_oakridge_high',
+    });
+    expect(selfStudent.status).toBe(201);
+    expect(selfStudent.body.user.orgId).toMatch(/^org_stu_ind_/);
+    expect(selfStudent.body.user.schoolIds).toEqual([]);
+
+    const stuReadSchoolRes = await request(app)
+      .get('/api/resources/res_edu_bio_1')
+      .set('Authorization', `Bearer ${selfStudent.body.token}`);
+    expect(stuReadSchoolRes.status).toBe(403);
+
+    // 3. Authenticated non-student accounts cannot abuse POST /api/classes/join-by-code
+    const { token: teacherAToken } = await loginAgent(app, 'teacher@quizbee.com', 'Teacher@123');
+    const { token: adminToken } = await loginAgent(app, 'admin@quizbee.com', 'Admin@123');
+    const rosterBefore = (await Class.findOne({ id: 'cls_oakridge_bio' }).lean())?.roster?.length || 0;
+
+    for (const nonStudentToken of [teacherAToken, adminToken]) {
+      const joinBlocked = await request(app)
+        .post('/api/classes/join-by-code')
+        .set('Authorization', `Bearer ${nonStudentToken}`)
+        .send({ joinCode: 'BIO101' });
+      expect(joinBlocked.status).toBe(403);
+    }
+
+    const rosterAfter = (await Class.findOne({ id: 'cls_oakridge_bio' }).lean())?.roster?.length || 0;
+    expect(rosterAfter).toBe(rosterBefore);
+
+    // 4. Legitimate signed-in unattached student CAN join BIO101 by code
+    const legitimateJoin = await request(app)
+      .post('/api/classes/join-by-code')
+      .set('Authorization', `Bearer ${selfStudent.body.token}`)
+      .send({ joinCode: 'BIO101' });
+    expect(legitimateJoin.status).toBe(201);
+    expect(legitimateJoin.body.user.schoolIds).toContain('org_oakridge_high');
   });
 });

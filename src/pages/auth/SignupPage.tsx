@@ -364,6 +364,9 @@ export const SignupPage: React.FC = () => {
                       )}
                     </div>
                   )}
+                  <p className="text-[11px] text-[#756873]">
+                    Self-serve signup creates an isolated free teacher workspace. To join an existing managed school tenant, accept an invite from your school admin.
+                  </p>
                 </div>
               ) : (
                 <div>
