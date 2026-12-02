@@ -89,7 +89,7 @@ export const SessionsPage: React.FC = () => {
               </div>
 
               <Link
-                to="/app/library"
+                to="/trainer/library"
                 className="px-4 py-2 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8]"
               >
                 + Launch from Library
@@ -174,7 +174,7 @@ export const SessionsPage: React.FC = () => {
                         </>
                       ) : (
                         <Link
-                          to="/app/reports"
+                          to="/trainer/reports"
                           className="px-4 py-2 rounded-full text-xs font-bold bg-[#F5EFF2] text-[#3D172D] hover:bg-[#E8DDE4]"
                         >
                           View Report

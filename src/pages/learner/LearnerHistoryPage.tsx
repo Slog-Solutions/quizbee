@@ -41,11 +41,19 @@ export const LearnerHistoryPage: React.FC = () => {
     },
   ];
 
-  const handleDownload = (certTitle: string) => {
+  const handleDownload = (cert: { title: string; score: string; date: string; badge: string; code: string }) => {
+    const content = `QUIZBEE ENTERPRISE CERTIFICATE OF COMPLETION\n\nAwarded To: ${currentUser.name}\nOrganization: ${currentUser.organizationName}\nCourse/Module: ${cert.title}\nScore: ${cert.score}\nBadge: ${cert.badge}\nCompleted: ${cert.date}\nVerification ID: ${cert.code}\n`;
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${cert.code}_Certificate.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
     addToast({
       type: 'success',
       title: 'Certificate Downloaded',
-      message: `Downloaded verified diploma for "${certTitle}"`,
+      message: `Downloaded verified diploma for "${cert.title}"`,
     });
   };
 
@@ -113,8 +121,8 @@ export const LearnerHistoryPage: React.FC = () => {
                 </div>
 
                 <button
-                  onClick={() => handleDownload(cert.title)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold bg-[#F5EFF2] hover:bg-[#E8DDE4] text-[#3D172D] shrink-0 transition-colors"
+                  onClick={() => handleDownload(cert)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold bg-[#F5EFF2] hover:bg-[#E8DDE4] text-[#3D172D] shrink-0 transition-colors cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5 text-[#FF319F]" />
                   <span>Download PDF Certificate</span>

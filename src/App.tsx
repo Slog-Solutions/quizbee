@@ -154,10 +154,30 @@ export const App: React.FC = () => {
           />
 
           {/* ======================================================== */}
-          {/* 2. MANAGER PORTAL (Dedicated /manager namespace)          */}
+          {/* 2. MANAGER PORTAL (Dedicated /manager/* namespace)        */}
           {/* ======================================================== */}
           <Route
             path="/manager"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'manager']}>
+                  <ManagerPortalPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/manager/assignments"
+            element={
+              <ProtectedRoute>
+                <RoleGuard allowedRoles={['admin', 'manager']}>
+                  <ManagerPortalPage />
+                </RoleGuard>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/manager/reports"
             element={
               <ProtectedRoute>
                 <RoleGuard allowedRoles={['admin', 'manager']}>
@@ -244,7 +264,7 @@ export const App: React.FC = () => {
             path="/trainer/groups"
             element={
               <ProtectedRoute>
-                <RoleGuard allowedRoles={['admin', 'trainer', 'manager']}>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
                   <GroupsPage />
                 </RoleGuard>
               </ProtectedRoute>
@@ -254,7 +274,7 @@ export const App: React.FC = () => {
             path="/trainer/groups/:groupId"
             element={
               <ProtectedRoute>
-                <RoleGuard allowedRoles={['admin', 'trainer', 'manager']}>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
                   <GroupDetailPage />
                 </RoleGuard>
               </ProtectedRoute>
@@ -274,7 +294,7 @@ export const App: React.FC = () => {
             path="/trainer/reports"
             element={
               <ProtectedRoute>
-                <RoleGuard allowedRoles={['admin', 'trainer', 'manager']}>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
                   <ReportsPage />
                 </RoleGuard>
               </ProtectedRoute>
@@ -284,7 +304,7 @@ export const App: React.FC = () => {
             path="/trainer/reports/:reportId"
             element={
               <ProtectedRoute>
-                <RoleGuard allowedRoles={['admin', 'trainer', 'manager']}>
+                <RoleGuard allowedRoles={['admin', 'trainer']}>
                   <ReportDetailPage />
                 </RoleGuard>
               </ProtectedRoute>
@@ -307,6 +327,7 @@ export const App: React.FC = () => {
           <Route path="/app/integrations" element={<Navigate to="/admin/integrations" replace />} />
           <Route path="/app/settings" element={<Navigate to="/admin/settings" replace />} />
           <Route path="/app/billing" element={<Navigate to="/admin/billing" replace />} />
+          <Route path="/app/create" element={<Navigate to="/trainer/library" replace />} />
           <Route path="/app/ai-studio" element={<Navigate to="/trainer/ai-studio" replace />} />
           <Route path="/app/library" element={<Navigate to="/trainer/library" replace />} />
           <Route path="/app/courses" element={<Navigate to="/trainer/courses" replace />} />
@@ -314,6 +335,7 @@ export const App: React.FC = () => {
           <Route path="/app/sessions" element={<Navigate to="/trainer/sessions" replace />} />
           <Route path="/app/reports" element={<Navigate to="/trainer/reports" replace />} />
           <Route path="/app/roleplay" element={<Navigate to="/trainer/roleplay" replace />} />
+          <Route path="/app/*" element={<Navigate to="/trainer" replace />} />
 
           {/* ======================================================== */}
           {/* 4. LEARNER EXPERIENCE (Guarded for Authenticated Users)   */}

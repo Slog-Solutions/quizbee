@@ -305,7 +305,7 @@ export const HomePage: React.FC = () => {
                     <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-600" /> Zero data retention enterprise guarantee</li>
                     <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-600" /> Full editorial review before publishing</li>
                   </ul>
-                  <Link to="/app/ai-studio" className="inline-flex items-center gap-2 text-xs font-extrabold text-[#FF319F] hover:underline pt-2">
+                  <Link to="/trainer/ai-studio" className="inline-flex items-center gap-2 text-xs font-extrabold text-[#FF319F] hover:underline pt-2">
                     <span>Try AI Studio Now</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </Link>
@@ -323,7 +323,7 @@ export const HomePage: React.FC = () => {
                     <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-600" /> Configurable timers, points, and pass thresholds</li>
                     <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-600" /> Instant explanations for every answer</li>
                   </ul>
-                  <Link to="/app/create" className="inline-flex items-center gap-2 text-xs font-extrabold text-[#FF319F] hover:underline pt-2">
+                  <Link to="/trainer/library" className="inline-flex items-center gap-2 text-xs font-extrabold text-[#FF319F] hover:underline pt-2">
                     <span>Explore Question Types</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </Link>
@@ -337,7 +337,7 @@ export const HomePage: React.FC = () => {
                   <p className="text-xs sm:text-sm text-[#756873] leading-relaxed">
                     Break 60-minute presentations into 5-minute interactive lessons. Alternate between rich markdown slides and immediate check-for-understanding questions.
                   </p>
-                  <Link to="/app/library" className="inline-flex items-center gap-2 text-xs font-extrabold text-[#FF319F] hover:underline pt-2">
+                  <Link to="/trainer/library" className="inline-flex items-center gap-2 text-xs font-extrabold text-[#FF319F] hover:underline pt-2">
                     <span>Browse Sample Lessons</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </Link>
@@ -351,7 +351,7 @@ export const HomePage: React.FC = () => {
                   <p className="text-xs sm:text-sm text-[#756873] leading-relaxed">
                     Enforce compliance by locking progressive modules until learners achieve minimum passing scores on earlier milestones.
                   </p>
-                  <Link to="/app/courses" className="inline-flex items-center gap-2 text-xs font-extrabold text-[#FF319F] hover:underline pt-2">
+                  <Link to="/trainer/courses" className="inline-flex items-center gap-2 text-xs font-extrabold text-[#FF319F] hover:underline pt-2">
                     <span>Explore Learning Pathways</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </Link>
@@ -365,7 +365,7 @@ export const HomePage: React.FC = () => {
                   <p className="text-xs sm:text-sm text-[#756873] leading-relaxed">
                     Identify knowledge gaps before they cause security incidents. Track department completion rates, question distractor distributions, and individual certifications.
                   </p>
-                  <Link to="/app/reports" className="inline-flex items-center gap-2 text-xs font-extrabold text-[#FF319F] hover:underline pt-2">
+                  <Link to="/trainer/reports" className="inline-flex items-center gap-2 text-xs font-extrabold text-[#FF319F] hover:underline pt-2">
                     <span>View Analytics Sample</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </Link>

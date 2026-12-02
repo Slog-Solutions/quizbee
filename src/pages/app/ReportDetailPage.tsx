@@ -32,7 +32,7 @@ export const ReportDetailPage: React.FC = () => {
         <div className="max-w-md bg-white p-8 rounded-3xl border border-[#E8DDE4]">
           <HelpCircle className="w-12 h-12 text-[#FF319F] mx-auto mb-3" />
           <h2 className="text-xl font-bold text-[#3D172D] mb-2">Report Not Found</h2>
-          <Link to="/app/reports" className="px-6 py-2 rounded-full text-xs font-bold bg-[#FF319F] text-[#3D172D]">
+          <Link to="/trainer/reports" className="px-6 py-2 rounded-full text-xs font-bold bg-[#FF319F] text-[#3D172D]">
             Back to Reports
           </Link>
         </div>
@@ -76,7 +76,7 @@ export const ReportDetailPage: React.FC = () => {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <Link
-                  to="/app/reports"
+                  to="/trainer/reports"
                   className="p-2 rounded-xl text-[#756873] hover:text-[#3D172D] hover:bg-[#F5EFF2] transition-colors"
                 >
                   <ArrowLeft className="w-5 h-5" />

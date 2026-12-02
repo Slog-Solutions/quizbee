@@ -25,7 +25,7 @@ import {
 
 export const HostRoomPage: React.FC = () => {
   const { sessionId } = useParams<{ sessionId: string }>();
-  const { getSession, getResource, advanceSessionQuestion, toggleRevealAnswers, toggleLeaderboard, endSession, sessions, addToast } = useQuizbee();
+  const { getSession, getResource, startSession, advanceSessionQuestion, toggleRevealAnswers, toggleLeaderboard, endSession, sessions, addToast } = useQuizbee();
   const navigate = useNavigate();
 
   const session = getSession(sessionId || 'QUIZ88');
@@ -85,7 +85,7 @@ export const HostRoomPage: React.FC = () => {
           <HelpCircle className="w-12 h-12 text-[#FF319F] mx-auto mb-3" />
           <h2 className="text-xl font-bold mb-2">No Active Session</h2>
           <p className="text-xs text-[#FFC48A]/80 mb-6">Create a live session from your Content Library to host.</p>
-          <Link to="/app/library" className="px-6 py-2.5 rounded-full text-xs font-bold bg-[#FF319F] text-[#3D172D]">
+          <Link to="/trainer/library" className="px-6 py-2.5 rounded-full text-xs font-bold bg-[#FF319F] text-[#3D172D]">
             Go to Library
           </Link>
         </div>
@@ -111,7 +111,7 @@ export const HostRoomPage: React.FC = () => {
   };
 
   const handleStartSession = () => {
-    advanceSessionQuestion(activeSession.joinCode);
+    startSession(activeSession.joinCode);
     soundManager.playFanfare();
   };
 
@@ -122,9 +122,9 @@ export const HostRoomPage: React.FC = () => {
   const handleEndSession = () => {
     const report = endSession(activeSession.joinCode);
     if (report) {
-      navigate(`/app/reports/${report.id}`);
+      navigate(`/trainer/reports/${report.id}`);
     } else {
-      navigate('/app/reports');
+      navigate('/trainer/reports');
     }
   };
 
@@ -136,7 +136,7 @@ export const HostRoomPage: React.FC = () => {
       {/* Top Host Bar */}
       <header className="h-16 px-6 bg-[#2B1020] border-b border-white/10 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-4">
-          <Link to="/app/sessions" className="flex items-center gap-2 group">
+          <Link to="/trainer/sessions" className="flex items-center gap-2 group">
             <span className="w-3 h-3 rounded-full bg-rose-500 animate-ping" />
             <span className="text-xs font-black uppercase tracking-wider text-rose-400">
               Live Trainer Control

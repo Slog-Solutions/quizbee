@@ -82,7 +82,7 @@ export const EditorPage: React.FC = () => {
             The resource you are trying to edit does not exist or was deleted.
           </p>
           <Link
-            to="/app/library"
+            to="/trainer/library"
             className="px-6 py-2.5 rounded-full text-xs font-bold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8]"
           >
             Return to Library
@@ -247,7 +247,7 @@ export const EditorPage: React.FC = () => {
       <header className="h-16 bg-white border-b border-[#E8DDE4] px-4 sm:px-6 flex items-center justify-between shrink-0 z-20">
         <div className="flex items-center gap-3 flex-1 min-w-0">
           <Link
-            to="/app/library"
+            to="/trainer/library"
             className="p-2 rounded-xl text-[#756873] hover:text-[#3D172D] hover:bg-[#F5EFF2] transition-colors shrink-0"
             title="Back to Library"
           >

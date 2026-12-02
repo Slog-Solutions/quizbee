@@ -170,7 +170,7 @@ export const ReportsPage: React.FC = () => {
                     </button>
 
                     <Link
-                      to={`/app/reports/${report.id}`}
+                      to={`/trainer/reports/${report.id}`}
                       className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] shadow-xs hover:scale-105 transition-all"
                     >
                       <span>Drilldown Analytics</span>

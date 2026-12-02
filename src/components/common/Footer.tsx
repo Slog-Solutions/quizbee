@@ -61,13 +61,13 @@ export const Footer: React.FC = () => {
               Platform
             </h3>
             <ul className="space-y-2.5 text-xs text-[#E8DDE4]/90">
-              <li><Link to="/app/ai-studio" className="hover:text-[#FF319F] transition-colors">AI Content Studio</Link></li>
-              <li><Link to="/app/create" className="hover:text-[#FF319F] transition-colors">Assessment & Quiz Editor</Link></li>
-              <li><Link to="/app/courses" className="hover:text-[#FF319F] transition-colors">Learning Pathways</Link></li>
+              <li><Link to="/trainer/ai-studio" className="hover:text-[#FF319F] transition-colors">AI Content Studio</Link></li>
+              <li><Link to="/trainer/library" className="hover:text-[#FF319F] transition-colors">Assessment & Quiz Editor</Link></li>
+              <li><Link to="/trainer/courses" className="hover:text-[#FF319F] transition-colors">Learning Pathways</Link></li>
               <li><Link to="/host/QUIZ88" className="hover:text-[#FF319F] transition-colors">Live Session Host Room</Link></li>
               <li><Link to="/join" className="hover:text-[#FF319F] transition-colors">Learner Player & Lobby</Link></li>
-              <li><Link to="/app/reports" className="hover:text-[#FF319F] transition-colors">Executive Analytics & Reports</Link></li>
-              <li><Link to="/app/roleplay" className="hover:text-[#FF319F] transition-colors">AI Roleplay Simulations</Link></li>
+              <li><Link to="/trainer/reports" className="hover:text-[#FF319F] transition-colors">Executive Analytics & Reports</Link></li>
+              <li><Link to="/trainer/roleplay" className="hover:text-[#FF319F] transition-colors">AI Roleplay Simulations</Link></li>
             </ul>
           </div>
 
@@ -96,7 +96,7 @@ export const Footer: React.FC = () => {
               <li><Link to="/resources/webinars" className="hover:text-[#FF319F] transition-colors">Webinars & Masterclasses</Link></li>
               <li><Link to="/customers" className="hover:text-[#FF319F] transition-colors">Customer Case Studies</Link></li>
               <li><Link to="/help" className="hover:text-[#FF319F] transition-colors">Help Center & FAQs</Link></li>
-              <li><Link to="/app/integrations" className="hover:text-[#FF319F] transition-colors">LMS & SSO Integrations</Link></li>
+              <li><Link to="/admin/integrations" className="hover:text-[#FF319F] transition-colors">LMS & SSO Integrations</Link></li>
             </ul>
           </div>
 

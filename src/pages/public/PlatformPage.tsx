@@ -43,7 +43,7 @@ export const PlatformPage: React.FC = () => {
               Start Free Trial
             </Link>
             <Link
-              to="/app/ai-studio"
+              to="/trainer/ai-studio"
               className="px-6 py-3.5 rounded-full text-xs font-bold text-[#3D172D] bg-white border border-[#E8DDE4] hover:bg-[#F5EFF2]"
             >
               Explore AI Studio

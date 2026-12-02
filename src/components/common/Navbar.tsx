@@ -339,11 +339,11 @@ export const Navbar: React.FC = () => {
               Resources & Blog
             </Link>
             <Link
-              to="/app"
+              to={portalPath}
               onClick={() => setMobileMenuOpen(false)}
               className="block px-3 py-2 text-sm font-bold text-[#FF319F] rounded-lg bg-[#FFF8F4]"
             >
-              Open Trainer / Admin Workspace →
+              {isAuthenticated ? `Open ${currentUser?.role?.toUpperCase()} Portal →` : 'Sign In to Portal →'}
             </Link>
             <Link
               to="/login"

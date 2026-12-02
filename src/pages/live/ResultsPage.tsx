@@ -18,7 +18,7 @@ import {
 export const ResultsPage: React.FC = () => {
   const { sessionId } = useParams<{ sessionId: string }>();
   const [searchParams] = useSearchParams();
-  const { getSession, getResource, sessions, reports } = useQuizbee();
+  const { getSession, getResource, sessions, currentUser } = useQuizbee();
   const navigate = useNavigate();
 
   const cleanCode = (sessionId || 'QUIZ88').toUpperCase();
@@ -41,8 +41,8 @@ export const ResultsPage: React.FC = () => {
       <div className="min-h-screen flex items-center justify-center bg-[#21151E] text-white p-6">
         <div className="text-center">
           <h2 className="text-xl font-bold mb-4">Results Not Available</h2>
-          <Link to="/app" className="px-6 py-2.5 rounded-full text-xs font-bold bg-[#FF319F] text-[#3D172D]">
-            Go to Workspace
+          <Link to="/learn" className="px-6 py-2.5 rounded-full text-xs font-bold bg-[#FF319F] text-[#3D172D]">
+            Return to My Learning
           </Link>
         </div>
       </div>
@@ -100,12 +100,14 @@ Verification ID: QZ-${Math.random().toString(36).substring(2, 10).toUpperCase()}
           >
             Learner Portal
           </Link>
-          <Link
-            to="/app/reports"
-            className="px-4 py-1.5 rounded-full text-xs font-bold bg-[#FFC48A] text-[#3D172D]"
-          >
-            Trainer Analytics
-          </Link>
+          {['admin', 'trainer'].includes(currentUser?.role) && (
+            <Link
+              to="/trainer/reports"
+              className="px-4 py-1.5 rounded-full text-xs font-bold bg-[#FFC48A] text-[#3D172D]"
+            >
+              Trainer Analytics
+            </Link>
+          )}
         </div>
       </header>
 

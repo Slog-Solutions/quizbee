@@ -230,7 +230,7 @@ export const AiStudioPage: React.FC = () => {
       questions: generatedQuestions,
     });
 
-    navigate(`/app/editor/${newRes.id}`);
+    navigate(`/trainer/editor/${newRes.id}`);
   };
 
   return (

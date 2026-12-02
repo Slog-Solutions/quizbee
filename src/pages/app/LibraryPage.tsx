@@ -289,7 +289,7 @@ export const LibraryPage: React.FC = () => {
                       <div className="pt-2 flex items-center justify-between gap-2 border-t border-[#F5EFF2]">
                         <div className="flex items-center gap-1">
                           <button
-                            onClick={() => navigate(`/app/editor/${res.id}`)}
+                            onClick={() => navigate(`/trainer/editor/${res.id}`)}
                             className="p-2 rounded-xl text-[#756873] hover:text-[#3D172D] hover:bg-[#F5EFF2] transition-colors"
                             title="Edit in Studio"
                           >
@@ -346,7 +346,7 @@ export const LibraryPage: React.FC = () => {
                           <div className="flex items-center gap-3">
                             {getTypeIcon(res.type)}
                             <div>
-                              <p className="hover:text-[#FF319F] cursor-pointer" onClick={() => navigate(`/app/editor/${res.id}`)}>
+                              <p className="hover:text-[#FF319F] cursor-pointer" onClick={() => navigate(`/trainer/editor/${res.id}`)}>
                                 {res.title}
                               </p>
                               <span className="text-[10px] text-[#756873] font-normal">{res.ownerName}</span>
@@ -368,7 +368,7 @@ export const LibraryPage: React.FC = () => {
                         <td className="p-4 text-right">
                           <div className="flex items-center justify-end gap-2">
                             <button
-                              onClick={() => navigate(`/app/editor/${res.id}`)}
+                              onClick={() => navigate(`/trainer/editor/${res.id}`)}
                               className="px-3 py-1.5 rounded-lg border border-[#E8DDE4] hover:bg-[#F5EFF2] font-semibold"
                             >
                               Edit

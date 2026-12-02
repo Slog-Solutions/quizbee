@@ -18,16 +18,28 @@ import {
 } from 'lucide-react';
 
 export const PlayRoomPage: React.FC = () => {
-  const { sessionId } = useParams<{ sessionId: string }>();
+  const { sessionId, activityId } = useParams<{ sessionId?: string; activityId?: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { getSession, getResource, submitAnswer, sessions } = useQuizbee();
+  const { getSession, getResource, submitAnswer, sessions, currentUser, createSession, joinSession } = useQuizbee();
 
-  const cleanCode = (sessionId || 'QUIZ88').toUpperCase();
+  const matchingSessionForActivity = activityId
+    ? Object.values(sessions).find((s) => s.resourceId === activityId && s.status !== 'completed')
+    : undefined;
+
+  const cleanCode = (sessionId || matchingSessionForActivity?.joinCode || 'QUIZ88').toUpperCase();
   const session = getSession(cleanCode) || sessions['QUIZ88'];
-  const resource = session ? getResource(session.resourceId) : undefined;
+  const directResource = activityId ? getResource(activityId) : undefined;
+  const resource = directResource || (session ? getResource(session.resourceId) : undefined);
 
-  const participantId = searchParams.get('pid') || 'p_1';
+  useEffect(() => {
+    if (activityId && directResource && !matchingSessionForActivity) {
+      const created = createSession(directResource.id, 'live_participant', {});
+      joinSession(created.joinCode, currentUser.name, '🐝');
+    }
+  }, [activityId]);
+
+  const participantId = searchParams.get('pid') || Object.keys(session?.participants || {})[0] || 'p_1';
   const participant = session?.participants[participantId] || (session ? Object.values(session.participants)[0] : undefined);
 
   const [selectedOptionIds, setSelectedOptionIds] = useState<string[]>([]);

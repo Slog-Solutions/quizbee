@@ -128,15 +128,15 @@ export const LearnerCoursePage: React.FC = () => {
                   <div className="shrink-0">
                     {isCompleted ? (
                       <button
-                        onClick={() => navigate('/play/QUIZ88?pid=usr_learner_1')}
-                        className="px-4 py-2 rounded-full text-xs font-bold bg-[#F5EFF2] hover:bg-[#E8DDE4] text-[#3D172D]"
+                        onClick={() => navigate(`/learn/activities/${mod.resourceId}`)}
+                        className="px-4 py-2 rounded-full text-xs font-bold bg-[#F5EFF2] hover:bg-[#E8DDE4] text-[#3D172D] cursor-pointer"
                       >
-                        Review Answers
+                        Review Module
                       </button>
                     ) : isCurrent ? (
                       <button
-                        onClick={() => navigate('/play/BEE42?pid=usr_learner_1')}
-                        className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] shadow-md shadow-[#FF319F]/20 hover:scale-105 transition-all"
+                        onClick={() => navigate(`/learn/activities/${mod.resourceId}`)}
+                        className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] shadow-md shadow-[#FF319F]/20 hover:scale-105 transition-all cursor-pointer"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
                         <span>Start Module</span>

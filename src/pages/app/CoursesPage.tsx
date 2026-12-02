@@ -48,7 +48,7 @@ export const CoursesPage: React.FC = () => {
     });
 
     setIsCreating(false);
-    navigate(`/app/courses/${newCourse.id}`);
+    navigate(`/trainer/courses/${newCourse.id}`);
   };
 
   return (
@@ -199,7 +199,7 @@ export const CoursesPage: React.FC = () => {
                         Target: {course.targetDepartments.join(', ')}
                       </span>
                       <Link
-                        to={`/app/courses/${course.id}`}
+                        to={`/trainer/courses/${course.id}`}
                         className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] transition-all"
                       >
                         <span>Manage Syllabus</span>

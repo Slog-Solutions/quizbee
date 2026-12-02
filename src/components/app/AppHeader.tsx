@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { Menu, Bell, Sparkles, ShieldCheck } from 'lucide-react';
@@ -10,7 +10,10 @@ interface AppHeaderProps {
 }
 
 export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleSidebar, title, subtitle }) => {
-  const { currentUser } = useQuizbee();
+  const { currentUser, sessions, resources } = useQuizbee();
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  const liveCount = Object.values(sessions).filter((s) => s.status !== 'completed').length;
 
   return (
     <header className="h-16 bg-white border-b border-[#E8DDE4] px-4 sm:px-6 flex items-center justify-between shrink-0 sticky top-0 z-30">
@@ -48,13 +51,35 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ onToggleSidebar, title, su
           <span>AI Studio</span>
         </Link>
 
-        <button
-          title="Notifications"
-          className="relative p-2 rounded-lg text-[#756873] hover:text-[#3D172D] hover:bg-[#F5EFF2] transition-colors cursor-pointer"
-        >
-          <Bell className="w-4 h-4" />
-          <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#FF319F]"></span>
-        </button>
+        <div className="relative">
+          <button
+            onClick={() => setNotifOpen((prev) => !prev)}
+            title="Trainer Workspace Notifications"
+            className="relative p-2 rounded-lg text-[#756873] hover:text-[#3D172D] hover:bg-[#F5EFF2] transition-colors cursor-pointer"
+          >
+            <Bell className="w-4 h-4" />
+            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#FF319F]"></span>
+          </button>
+
+          {notifOpen && (
+            <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl border border-[#E8DDE4] shadow-xl p-3 space-y-2 z-50 text-xs">
+              <div className="flex items-center justify-between border-b border-[#F5EFF2] pb-2">
+                <span className="font-black text-[#3D172D]">Trainer Alerts</span>
+                <button onClick={() => setNotifOpen(false)} className="text-[#756873] hover:text-[#3D172D] cursor-pointer">
+                  ✕
+                </button>
+              </div>
+              <div className="p-2.5 rounded-xl bg-[#FFF8F4] border border-[#E8DDE4]">
+                <p className="font-bold text-[#3D172D]">{liveCount} Active Live Session(s)</p>
+                <p className="text-[11px] text-[#756873]">Real-time Socket.io room sync enabled.</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-[#F5EFF2]">
+                <p className="font-bold text-[#3D172D]">{resources.length} Authoring Resources</p>
+                <p className="text-[11px] text-[#756873]">All published quizzes active in catalog.</p>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

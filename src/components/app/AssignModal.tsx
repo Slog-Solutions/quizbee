@@ -55,7 +55,7 @@ export const AssignModal: React.FC<AssignModalProps> = ({ isOpen, onClose, resou
         title: 'Activity Assigned!',
         message: `Direct link: ${window.location.origin}/join/${session.joinCode}`,
       });
-      navigate('/app/sessions');
+      navigate('/trainer/sessions');
     }
   };
 

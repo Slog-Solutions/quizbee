@@ -7,16 +7,45 @@ import { ArrowLeft, Sliders, Volume2, Eye, Type, Save } from 'lucide-react';
 export const LearnerProfilePage: React.FC = () => {
   const { currentUser, addToast } = useQuizbee();
 
-  const [textSize, setTextSize] = useState<'normal' | 'large' | 'extra_large'>('normal');
-  const [highContrast, setHighContrast] = useState(false);
-  const [dyslexiaFont, setDyslexiaFont] = useState(false);
-  const [readAloud, setReadAloud] = useState(true);
+  const [textSize, setTextSize] = useState<'normal' | 'large' | 'extra_large'>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('quizbee_v1_accessibility') || '{}').textSize || 'normal';
+    } catch {
+      return 'normal';
+    }
+  });
+  const [highContrast, setHighContrast] = useState(() => {
+    try {
+      return Boolean(JSON.parse(localStorage.getItem('quizbee_v1_accessibility') || '{}').highContrast);
+    } catch {
+      return false;
+    }
+  });
+  const [dyslexiaFont, setDyslexiaFont] = useState(() => {
+    try {
+      return Boolean(JSON.parse(localStorage.getItem('quizbee_v1_accessibility') || '{}').dyslexiaFont);
+    } catch {
+      return false;
+    }
+  });
+  const [readAloud, setReadAloud] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('quizbee_v1_accessibility') || '{}');
+      return saved.readAloud !== undefined ? Boolean(saved.readAloud) : true;
+    } catch {
+      return true;
+    }
+  });
 
   const handleSave = () => {
+    localStorage.setItem(
+      'quizbee_v1_accessibility',
+      JSON.stringify({ textSize, highContrast, dyslexiaFont, readAloud })
+    );
     addToast({
       type: 'success',
       title: 'Accessibility Preferences Saved',
-      message: 'Settings will be applied to all your future activity sessions.',
+      message: 'Settings persisted and applied to your future activity sessions.',
     });
   };
 

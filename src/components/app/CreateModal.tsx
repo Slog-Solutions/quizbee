@@ -36,7 +36,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({ isOpen, onClose }) => 
       icon: <Sparkles className="w-5 h-5 text-[#FF319F]" />,
       action: () => {
         onClose();
-        navigate('/app/ai-studio');
+        navigate('/trainer/ai-studio');
       },
     },
     {
@@ -63,7 +63,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({ isOpen, onClose }) => 
       icon: <GraduationCap className="w-5 h-5 text-purple-600" />,
       action: () => {
         onClose();
-        navigate('/app/courses');
+        navigate('/trainer/courses');
       },
     },
     {
@@ -74,7 +74,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({ isOpen, onClose }) => 
       icon: <Bot className="w-5 h-5 text-amber-600" />,
       action: () => {
         onClose();
-        navigate('/app/roleplay');
+        navigate('/trainer/roleplay');
       },
     },
     {
@@ -117,7 +117,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({ isOpen, onClose }) => 
     });
 
     onClose();
-    navigate(`/app/editor/${newRes.id}`);
+    navigate(`/trainer/editor/${newRes.id}`);
   };
 
   return (

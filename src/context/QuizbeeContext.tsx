@@ -66,6 +66,7 @@ interface QuizbeeContextType {
   createSession: (resourceId: string, mode: Session['mode'], settings?: Partial<Session['settings']>) => Session;
   joinSession: (joinCode: string, participantName: string, avatar?: string) => { session: Session; participantId: string } | null;
   submitAnswer: (joinCode: string, participantId: string, questionId: string, selectedOptionIds: string[], textAnswer?: string) => void;
+  startSession: (joinCode: string) => void;
   advanceSessionQuestion: (joinCode: string) => void;
   toggleRevealAnswers: (joinCode: string) => void;
   toggleLeaderboard: (joinCode: string) => void;
@@ -238,54 +239,58 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   // Hydrate authenticated state from Express/MongoDB backend
+  const syncFromBackend = async (activeToken: string, knownUser?: User, isCancelled = () => false) => {
+    try {
+      const me = await apiRequest<{ authenticated: boolean; user: User }>('/api/auth/me');
+      if (isCancelled()) return;
+      if (me.status === 401 && !knownUser) {
+        setToken(null);
+        setAuthToken(null);
+        return;
+      }
+      const activeUser = knownUser || (me.ok && me.data?.user ? me.data.user : currentUser);
+      if (me.ok && me.data?.user) {
+        setCurrentUser(me.data.user);
+      }
+
+      const [resList, courseList] = await Promise.all([
+        apiRequest<Resource[]>('/api/resources'),
+        apiRequest<Course[]>('/api/courses'),
+      ]);
+      if (isCancelled()) return;
+      if (resList.ok && Array.isArray(resList.data)) setResources(resList.data);
+      if (courseList.ok && Array.isArray(courseList.data)) setCourses(courseList.data);
+
+      if (['admin', 'trainer', 'manager'].includes(activeUser.role)) {
+        const [grpList, repList] = await Promise.all([
+          apiRequest<Group[]>('/api/groups'),
+          apiRequest<Report[]>('/api/reports'),
+        ]);
+        if (isCancelled()) return;
+        if (grpList.ok && Array.isArray(grpList.data)) setGroups(grpList.data);
+        if (repList.ok && Array.isArray(repList.data)) setReports(repList.data);
+      } else {
+        setGroups([]);
+        setReports([]);
+      }
+
+      if (['admin', 'manager'].includes(activeUser.role)) {
+        const usersRes = await apiRequest<User[]>('/api/auth/users');
+        if (!isCancelled() && usersRes.ok && Array.isArray(usersRes.data)) {
+          setAllUsers(usersRes.data);
+        }
+      } else {
+        setAllUsers([]);
+      }
+    } catch {
+      // Keep cached state if backend is temporarily unavailable
+    }
+  };
+
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
-
-    const syncFromBackend = async () => {
-      try {
-        const me = await apiRequest<{ authenticated: boolean; user: User }>('/api/auth/me');
-        if (cancelled) return;
-        if (me.status === 401) {
-          setToken(null);
-          setAuthToken(null);
-          return;
-        }
-        const activeUser = me.ok && me.data?.user ? me.data.user : currentUser;
-        if (me.ok && me.data?.user) {
-          setCurrentUser(me.data.user);
-        }
-
-        const [resList, courseList] = await Promise.all([
-          apiRequest<Resource[]>('/api/resources'),
-          apiRequest<Course[]>('/api/courses'),
-        ]);
-        if (cancelled) return;
-        if (resList.ok && Array.isArray(resList.data)) setResources(resList.data);
-        if (courseList.ok && Array.isArray(courseList.data)) setCourses(courseList.data);
-
-        if (['admin', 'trainer', 'manager'].includes(activeUser.role)) {
-          const [grpList, repList] = await Promise.all([
-            apiRequest<Group[]>('/api/groups'),
-            apiRequest<Report[]>('/api/reports'),
-          ]);
-          if (cancelled) return;
-          if (grpList.ok && Array.isArray(grpList.data)) setGroups(grpList.data);
-          if (repList.ok && Array.isArray(repList.data)) setReports(repList.data);
-        }
-
-        if (['admin', 'manager'].includes(activeUser.role)) {
-          const usersRes = await apiRequest<User[]>('/api/auth/users');
-          if (!cancelled && usersRes.ok && Array.isArray(usersRes.data)) {
-            setAllUsers(usersRes.data);
-          }
-        }
-      } catch {
-        // Keep cached state if backend is temporarily unavailable
-      }
-    };
-
-    syncFromBackend();
+    syncFromBackend(token, undefined, () => cancelled);
     return () => {
       cancelled = true;
     };
@@ -317,6 +322,7 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setToken(data.token);
         setCurrentUser(data.user);
         reconnectSocketWithAuth();
+        await syncFromBackend(data.token, data.user);
         addToast({
           type: 'success',
           title: `Welcome back, ${data.user.name}`,
@@ -340,7 +346,20 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const logout = () => {
     setToken(null);
     setAuthToken(null);
-    localStorage.removeItem(`${STORAGE_KEY_PREFIX}user`);
+    setAllUsers([]);
+    setGroups([]);
+    setReports([]);
+    setResources(INITIAL_RESOURCES);
+    setCourses(INITIAL_COURSES);
+    [
+      'user',
+      'all_users',
+      'groups',
+      'reports',
+      'resources',
+      'courses',
+      'sessions',
+    ].forEach((k) => localStorage.removeItem(`${STORAGE_KEY_PREFIX}${k}`));
     reconnectSocketWithAuth();
     addToast({
       type: 'info',
@@ -753,10 +772,38 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } catch {}
   };
 
+  const startSession = (joinCode: string) => {
+    const cleanCode = joinCode.trim().toUpperCase();
+    const session = sessions[cleanCode];
+    if (!session) return;
+
+    const updatedSession: Session = {
+      ...session,
+      status: 'in_progress',
+      currentQuestionIndex: 0,
+      showQuestionAnswers: false,
+      showLeaderboard: false,
+    };
+
+    setSessions((prev) => ({
+      ...prev,
+      [cleanCode]: updatedSession,
+    }));
+
+    try {
+      getSocket().emit('start-session', { sessionCode: cleanCode });
+    } catch {}
+  };
+
   const advanceSessionQuestion = (joinCode: string) => {
     const cleanCode = joinCode.trim().toUpperCase();
     const session = sessions[cleanCode];
     if (!session) return;
+
+    if (session.status === 'waiting') {
+      startSession(cleanCode);
+      return;
+    }
 
     const resource = resources.find((r) => r.id === session.resourceId);
     const totalQuestions = resource?.questions.length || 0;
@@ -887,6 +934,10 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
       [cleanCode]: updatedSession,
     }));
 
+    try {
+      getSocket().emit('end-session', { sessionCode: cleanCode });
+    } catch {}
+
     setReports((prev) => [newReport, ...prev]);
 
     addToast({
@@ -949,6 +1000,7 @@ export const QuizbeeProvider: React.FC<{ children: React.ReactNode }> = ({ child
         createSession,
         joinSession,
         submitAnswer,
+        startSession,
         advanceSessionQuestion,
         toggleRevealAnswers,
         toggleLeaderboard,

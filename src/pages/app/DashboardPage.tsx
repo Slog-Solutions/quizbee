@@ -85,7 +85,7 @@ export const DashboardPage: React.FC = () => {
 
                 <div className="flex flex-wrap items-center gap-3">
                   <button
-                    onClick={() => navigate('/app/ai-studio')}
+                    onClick={() => navigate('/trainer/ai-studio')}
                     className="inline-flex items-center gap-2 px-5 py-3 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] shadow-md shadow-[#FF319F]/30 hover:scale-105 transition-all cursor-pointer"
                   >
                     <Sparkles className="w-4 h-4 text-[#3D172D]" />
@@ -172,7 +172,7 @@ export const DashboardPage: React.FC = () => {
                       </h3>
                     </div>
                     <Link
-                      to="/app/sessions"
+                      to="/trainer/sessions"
                       className="text-xs font-bold text-[#FF319F] hover:underline flex items-center gap-1"
                     >
                       <span>View All Sessions</span>
@@ -233,7 +233,7 @@ export const DashboardPage: React.FC = () => {
                       Featured Training Resources
                     </h3>
                     <Link
-                      to="/app/library"
+                      to="/trainer/library"
                       className="text-xs font-bold text-[#FF319F] hover:underline flex items-center gap-1"
                     >
                       <span>Explore Library ({resources.length})</span>
@@ -260,14 +260,14 @@ export const DashboardPage: React.FC = () => {
 
                         <div className="flex items-center justify-between pt-2 border-t border-[#F5EFF2]">
                           <button
-                            onClick={() => navigate(`/app/editor/${res.id}`)}
-                            className="text-[11px] font-bold text-[#756873] hover:text-[#3D172D]"
+                            onClick={() => navigate(`/trainer/editor/${res.id}`)}
+                            className="text-[11px] font-bold text-[#756873] hover:text-[#3D172D] cursor-pointer"
                           >
                             Edit Studio
                           </button>
                           <button
                             onClick={() => setAssigningResource(res)}
-                            className="px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#FF319F] text-[#3D172D] hover:bg-[#ff4aa8]"
+                            className="px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#FF319F] text-[#3D172D] hover:bg-[#ff4aa8] cursor-pointer"
                           >
                             Assign / Host
                           </button>
@@ -286,7 +286,7 @@ export const DashboardPage: React.FC = () => {
                     <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#3D172D]">
                       Recent Outcomes
                     </h3>
-                    <Link to="/app/reports" className="text-xs font-bold text-[#FF319F] hover:underline">
+                    <Link to="/trainer/reports" className="text-xs font-bold text-[#FF319F] hover:underline">
                       All Reports
                     </Link>
                   </div>
@@ -295,7 +295,7 @@ export const DashboardPage: React.FC = () => {
                     {recentReports.map((rep) => (
                       <Link
                         key={rep.id}
-                        to={`/app/reports/${rep.id}`}
+                        to={`/trainer/reports/${rep.id}`}
                         className="block p-3.5 rounded-2xl bg-[#F5EFF2] hover:bg-[#FFF8F4] border border-[#E8DDE4] transition-all group"
                       >
                         <p className="text-xs font-bold text-[#3D172D] group-hover:text-[#FF319F] truncate">
@@ -310,22 +310,22 @@ export const DashboardPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Learner Experience Sandbox */}
+                {/* Trainer Roleplay Studio Shortcut */}
                 <div className="p-6 rounded-3xl bg-gradient-to-tr from-[#FFC48A]/40 to-[#FFF8F4] border border-[#FFC48A] space-y-3">
                   <div className="flex items-center gap-2">
-                    <span className="text-xl">🎓</span>
+                    <span className="text-xl">🤖</span>
                     <h3 className="text-xs font-extrabold text-[#3D172D] uppercase tracking-wider">
-                      Learner Portal Sandbox
+                      AI Roleplay Authoring
                     </h3>
                   </div>
                   <p className="text-xs text-[#756873] leading-relaxed">
-                    Preview the employee experience, test course syllabus locking, and view completed certificates.
+                    Launch interactive AI sales, negotiation, and compliance coaching scenarios for your cohorts.
                   </p>
                   <Link
-                    to="/learn"
+                    to="/trainer/roleplay"
                     className="inline-flex items-center justify-center w-full py-2.5 rounded-full text-xs font-extrabold text-[#3D172D] bg-white border border-[#3D172D] hover:bg-[#3D172D] hover:text-white transition-all shadow-xs"
                   >
-                    <span>Switch to Learner Portal</span>
+                    <span>Open Roleplay Studio</span>
                     <ArrowRight className="w-3.5 h-3.5 ml-1.5" />
                   </Link>
                 </div>

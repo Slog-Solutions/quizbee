@@ -120,53 +120,97 @@ export const LearnerHomePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Section 1: Mandatory Compliance Activities */}
+        {/* Section 1: Manager-Assigned & Mandatory Training */}
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <ShieldAlert className="w-5 h-5 text-rose-600" />
               <h2 className="text-base font-extrabold text-[#3D172D] uppercase tracking-wider">
-                Mandatory Compliance & Security Sprints
+                Assigned & Mandatory Activities ({assignments.length || mandatoryActivities.length})
               </h2>
             </div>
-            <span className="text-xs text-[#756873]">Annual Audit Requirement</span>
+            <span className="text-xs text-[#756873]">Tracked Compliance</span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {mandatoryActivities.map((act) => (
-              <div
-                key={act.id}
-                className="bg-white rounded-3xl border-2 border-rose-200 p-6 shadow-xs flex flex-col justify-between space-y-4 relative overflow-hidden"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-rose-100 text-rose-800">
-                      Due in 14 Days
-                    </span>
-                    <span className="text-xs font-bold text-emerald-700">Min {act.passingScorePercent}% to pass</span>
+          {assignments.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {assignments.map((asgn) => (
+                <div
+                  key={asgn.id}
+                  className={`bg-white rounded-3xl border-2 p-6 shadow-xs flex flex-col justify-between space-y-4 ${
+                    asgn.status === 'completed' ? 'border-emerald-200' : 'border-rose-200'
+                  }`}
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                          asgn.status === 'completed'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-rose-100 text-rose-800'
+                        }`}
+                      >
+                        {asgn.status === 'completed' ? `Completed (${asgn.scorePercent}%)` : `Due: ${asgn.dueDate}`}
+                      </span>
+                      <span className="text-[11px] font-bold uppercase text-[#756873]">{asgn.resourceType}</span>
+                    </div>
+                    <h3 className="text-base font-extrabold text-[#3D172D]">{asgn.resourceTitle}</h3>
                   </div>
 
-                  <h3 className="text-base font-extrabold text-[#3D172D]">{act.title}</h3>
-                  <p className="text-xs text-[#756873] leading-relaxed">{act.description}</p>
-                </div>
+                  <div className="pt-3 border-t border-[#F5EFF2] flex items-center justify-between">
+                    <span className="text-xs text-[#756873] flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5 text-[#FF319F]" />
+                      {asgn.mandatory ? 'Mandatory Requirement' : 'Recommended'}
+                    </span>
 
-                <div className="pt-3 border-t border-[#F5EFF2] flex items-center justify-between">
-                  <span className="text-xs text-[#756873] flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-[#FF319F]" />
-                    {act.estimatedMinutes} minutes
-                  </span>
-
-                  <button
-                    onClick={() => navigate(`/play/QUIZ88?pid=usr_learner_1`)}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] shadow-xs hover:scale-105 transition-all"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>Launch Mandatory Sprint</span>
-                  </button>
+                    <button
+                      onClick={() => navigate(`/learn/activities/${asgn.resourceId}`)}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] shadow-xs hover:scale-105 transition-all cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>{asgn.status === 'completed' ? 'Review Activity' : 'Start Assignment'}</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {mandatoryActivities.map((act) => (
+                <div
+                  key={act.id}
+                  className="bg-white rounded-3xl border-2 border-rose-200 p-6 shadow-xs flex flex-col justify-between space-y-4 relative overflow-hidden"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-rose-100 text-rose-800">
+                        Mandatory Compliance
+                      </span>
+                      <span className="text-xs font-bold text-emerald-700">Min {act.passingScorePercent}% to pass</span>
+                    </div>
+
+                    <h3 className="text-base font-extrabold text-[#3D172D]">{act.title}</h3>
+                    <p className="text-xs text-[#756873] leading-relaxed">{act.description}</p>
+                  </div>
+
+                  <div className="pt-3 border-t border-[#F5EFF2] flex items-center justify-between">
+                    <span className="text-xs text-[#756873] flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5 text-[#FF319F]" />
+                      {act.estimatedMinutes} minutes
+                    </span>
+
+                    <button
+                      onClick={() => navigate(`/learn/activities/${act.id}`)}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] shadow-xs hover:scale-105 transition-all cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Launch Mandatory Sprint</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Section 2: Enrolled Learning Pathways */}
@@ -242,8 +286,8 @@ export const LearnerHomePage: React.FC = () => {
                 <div className="pt-2 border-t border-[#F5EFF2] flex items-center justify-between">
                   <span className="text-[11px] text-[#756873]">{act.estimatedMinutes}m</span>
                   <button
-                    onClick={() => navigate(`/play/BEE42?pid=usr_learner_1`)}
-                    className="px-3.5 py-1.5 rounded-full text-xs font-extrabold bg-[#F5EFF2] hover:bg-[#FF319F] text-[#3D172D] transition-colors"
+                    onClick={() => navigate(`/learn/activities/${act.id}`)}
+                    className="px-3.5 py-1.5 rounded-full text-xs font-extrabold bg-[#F5EFF2] hover:bg-[#FF319F] text-[#3D172D] transition-colors cursor-pointer"
                   >
                     Practice
                   </button>

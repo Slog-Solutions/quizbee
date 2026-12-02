@@ -54,7 +54,7 @@ export const GroupsPage: React.FC = () => {
     setCreateGroupOpen(false);
     setGroupName('');
     setDescription('');
-    navigate(`/app/groups/${newGrp.id}`);
+    navigate(`/trainer/groups/${newGrp.id}`);
   };
 
   const handleValidateCsv = () => {
@@ -209,7 +209,7 @@ export const GroupsPage: React.FC = () => {
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-[11px] text-[#756873]">Dept: {group.department}</span>
                       <Link
-                        to={`/app/groups/${group.id}`}
+                        to={`/trainer/groups/${group.id}`}
                         className="font-extrabold text-[#FF319F] hover:underline flex items-center gap-1"
                       >
                         <span>View Cohort</span>

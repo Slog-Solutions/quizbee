@@ -19,7 +19,7 @@ import {
 export const OnboardingPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { updateCurrentUser, switchRole, addGroup, addToast } = useQuizbee();
+  const { updateCurrentUser, addGroup, addToast, currentUser } = useQuizbee();
 
   const [step, setStep] = useState<number>(1);
 
@@ -29,29 +29,25 @@ export const OnboardingPage: React.FC = () => {
   const [companySize, setCompanySize] = useState('250-1,000 Employees');
   const [industry, setIndustry] = useState('Technology & SaaS');
 
-  const [selectedRole, setSelectedRole] = useState<UserRole>('trainer');
-  const [fullName, setFullName] = useState('Marcus Vance');
-  const [jobTitle, setJobTitle] = useState('Senior Training Manager');
-  const [department, setDepartment] = useState('Sales Enablement');
+  const [selectedRole, setSelectedRole] = useState<UserRole>('learner');
+  const [fullName, setFullName] = useState(currentUser?.name || 'Alex Rivera');
+  const [jobTitle, setJobTitle] = useState(currentUser?.jobTitle || 'Team Member');
+  const [department, setDepartment] = useState(currentUser?.department || 'Engineering');
 
-  const [teamName, setTeamName] = useState('Global Sales Cohort');
+  const [teamName, setTeamName] = useState('Global Onboarding Cohort');
   const [inviteEmails, setInviteEmails] = useState('colleague1@acme.com, colleague2@acme.com');
 
   const handleFinishOnboarding = () => {
-    // 1. Update user profile
+    // 1. Update user profile fields (role remains governed by RBAC / server)
     updateCurrentUser({
       name: fullName,
       organizationName: companyName,
-      role: selectedRole,
       department,
       jobTitle,
     });
 
-    // 2. Switch role context
-    switchRole(selectedRole);
-
-    // 3. Create initial team
-    if (teamName.trim()) {
+    // 2. Create initial team if user has creator clearance
+    if (teamName.trim() && ['admin', 'trainer', 'manager'].includes(currentUser?.role || 'learner')) {
       addGroup({
         name: teamName.trim(),
         code: teamName.substring(0, 4).toUpperCase() + '-26',
@@ -64,14 +60,19 @@ export const OnboardingPage: React.FC = () => {
     addToast({
       type: 'success',
       title: 'Workspace Initialized!',
-      message: `Welcome to Quizbee, ${fullName}! Your ${companyName} environment is ready.`,
+      message: `Welcome to Quizbee, ${fullName}! Your ${companyName} profile is ready.`,
     });
 
-    if (selectedRole === 'learner') {
-      navigate('/learn');
-    } else {
-      navigate('/app');
-    }
+    const role = currentUser?.role || 'learner';
+    navigate(
+      role === 'admin'
+        ? '/admin'
+        : role === 'trainer'
+        ? '/trainer'
+        : role === 'manager'
+        ? '/manager'
+        : '/learn'
+    );
   };
 
   return (
