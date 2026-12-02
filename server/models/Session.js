@@ -29,6 +29,8 @@ const SessionSchema = new mongoose.Schema(
       enum: ['live_participant', 'live_instructor', 'async_assignment', 'team_challenge', 'test'],
       default: 'live_instructor',
     },
+    selfPlay: { type: Boolean, default: false },
+    assignmentId: { type: String },
     status: { type: String, enum: ['waiting', 'in_progress', 'completed'], default: 'waiting' },
     currentQuestionIndex: { type: Number, default: 0 },
     showQuestionAnswers: { type: Boolean, default: false },

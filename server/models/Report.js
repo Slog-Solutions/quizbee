@@ -27,6 +27,7 @@ const ReportSchema = new mongoose.Schema(
     resourceTitle: { type: String, required: true },
     resourceType: { type: String, default: 'quiz' },
     mode: { type: String, default: 'live_instructor' },
+    selfPlay: { type: Boolean, default: false },
     totalParticipants: { type: Number, default: 0 },
     completionRate: { type: Number, default: 100 },
     averageScorePercent: { type: Number, default: 85 },

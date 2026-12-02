@@ -164,7 +164,7 @@ export const LearnerHomePage: React.FC = () => {
                     </span>
 
                     <button
-                      onClick={() => navigate(`/learn/activities/${asgn.resourceId}`)}
+                      onClick={() => navigate(`/learn/activities/${asgn.resourceId}?assignmentId=${asgn.id}`)}
                       className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] shadow-xs hover:scale-105 transition-all cursor-pointer"
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />

@@ -72,7 +72,8 @@ interface QuizbeeContextType {
   createSession: (resourceId: string, mode: Session['mode'], settings?: Partial<Session['settings']>) => Promise<Session>;
   startSelfPlaySession: (
     resourceId: string,
-    avatar?: string
+    avatar?: string,
+    assignmentId?: string
   ) => Promise<{ session: Session; participantId: string; playerToken: string; resource?: Resource }>;
   completeSelfPlaySession: (joinCode: string) => Promise<Report | null>;
   joinSession: (

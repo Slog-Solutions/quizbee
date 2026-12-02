@@ -15,7 +15,7 @@ export const sanitizeCsvCell = (value) => {
 };
 
 router.get('/', authenticateToken, requireRoles('admin', 'trainer', 'manager', 'teacher', 'school_admin', 'district_admin'), async (req, res) => {
-  const reports = await reportRepo.findAll();
+  const reports = await reportRepo.findAll({ selfPlay: { $ne: true } });
   return res.json(reports);
 });
 

@@ -55,6 +55,8 @@ export const PlayRoomPage: React.FC = () => {
     }
   }, [cleanCode]);
 
+  const assignmentId = searchParams.get('assignmentId') || undefined;
+
   useEffect(() => {
     if (!activityId || selfPlayInfo || matchingSessionForActivity) return;
     let cancelled = false;
@@ -62,7 +64,7 @@ export const PlayRoomPage: React.FC = () => {
     setIsLoadingSession(true);
     (async () => {
       try {
-        const launched = await startSelfPlaySession(activityId, '🐝');
+        const launched = await startSelfPlaySession(activityId, '🐝', assignmentId);
         if (!cancelled) {
           setSelfPlayInfo({ code: launched.session.joinCode, pid: launched.participantId });
         }

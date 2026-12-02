@@ -72,9 +72,9 @@ export const initSessionSocket = (io) => {
     try {
       await fn(...args);
     } catch (err) {
-      console.error(`[Socket:${handlerName}] error:`, err?.message || err);
+      console.error(`[Socket:${handlerName}] error:`, err);
       socket.emit('session:error', {
-        error: err?.message || 'Internal session error',
+        error: err?.expose ? err.message : 'Session action failed. Please try again.',
       });
     }
   };

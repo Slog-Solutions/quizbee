@@ -11,7 +11,8 @@ interface LiveContextType {
   createSession: (resourceId: string, mode: Session['mode'], settings?: Partial<Session['settings']>) => Promise<Session>;
   startSelfPlaySession: (
     resourceId: string,
-    avatar?: string
+    avatar?: string,
+    assignmentId?: string
   ) => Promise<{ session: Session; participantId: string; playerToken: string; resource?: Resource }>;
   completeSelfPlaySession: (joinCode: string) => Promise<Report | null>;
   joinSession: (joinCode: string, participantName: string, avatar?: string) => Promise<{ session: Session; participantId: string; playerToken: string } | null>;
@@ -134,7 +135,7 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   };
 
-  const startSelfPlaySession = async (resourceId: string, avatar = '🐝') => {
+  const startSelfPlaySession = async (resourceId: string, avatar = '🐝', assignmentId?: string) => {
     const { ok, data } = await apiRequest<{
       success?: boolean;
       error?: string;
@@ -144,7 +145,7 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
       resource?: Resource;
     }>('/api/sessions/self-play', {
       method: 'POST',
-      body: JSON.stringify({ resourceId, avatar }),
+      body: JSON.stringify({ resourceId, avatar, assignmentId }),
     });
 
     if (!ok || !data?.success || !data.session?.joinCode) {

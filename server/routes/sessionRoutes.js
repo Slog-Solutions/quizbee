@@ -2,6 +2,7 @@ import express from 'express';
 import { nanoid } from 'nanoid';
 import { sessionRepo } from '../repositories/sessionRepo.js';
 import { resourceRepo } from '../repositories/resourceRepo.js';
+import { assignmentRepo } from '../repositories/assignmentRepo.js';
 import { reportService } from '../services/reportService.js';
 import { gradeQuestionResponse } from '../grading/index.js';
 import { toPublicResource, toPublicParticipant } from '../serializers/resource.js';
@@ -32,9 +33,9 @@ const serializeSessionForPublic = (session) => {
   return { ...session, participants: publicParticipants };
 };
 
-// GET /api/sessions (RBAC: Admin, Trainer, Manager, Teacher)
+// GET /api/sessions (RBAC: Admin, Trainer, Manager, Teacher; hides solo learner self-play sessions)
 router.get('/', authenticateToken, requireRoles('admin', 'trainer', 'manager', 'teacher'), async (req, res) => {
-  const list = await sessionRepo.findAll();
+  const list = await sessionRepo.findAll({ selfPlay: { $ne: true } });
   return res.json(list);
 });
 
@@ -105,7 +106,7 @@ router.post('/', authenticateToken, requireRoles('admin', 'trainer', 'teacher'),
 
 // POST /api/sessions/self-play (Any authenticated user launches self-paced published activity)
 router.post('/self-play', authenticateToken, async (req, res) => {
-  const { resourceId, avatar = '🐝' } = req.body;
+  const { resourceId, avatar = '🐝', assignmentId } = req.body;
   if (!resourceId) {
     return res.status(400).json({ error: 'resourceId is required' });
   }
@@ -117,6 +118,14 @@ router.post('/self-play', authenticateToken, async (req, res) => {
 
   if (['learner', 'student'].includes(req.user.role) && resource.status !== 'published') {
     return res.status(403).json({ error: 'Forbidden: Draft activities cannot be launched by learners' });
+  }
+
+  let validatedAssignmentId = undefined;
+  if (assignmentId) {
+    const asgn = await assignmentRepo.findById(assignmentId);
+    if (asgn && (asgn.assigneeId === req.user.id || asgn.assigneeEmail === req.user.email)) {
+      validatedAssignmentId = asgn.id;
+    }
   }
 
   const joinCode = generateJoinCode();
@@ -146,6 +155,8 @@ router.post('/self-play', authenticateToken, async (req, res) => {
     hostId: req.user.id,
     hostName: req.user.name,
     mode: 'live_participant',
+    selfPlay: true,
+    assignmentId: validatedAssignmentId,
     status: 'in_progress',
     startedAt: new Date().toISOString(),
     currentQuestionIndex: 0,
@@ -214,7 +225,29 @@ router.post('/:code/complete-self', async (req, res) => {
     endedAt: new Date().toISOString(),
   });
   const report = await reportService.buildFromSession(updated);
-  return res.json({ success: true, session: serializeSessionForPublic(updated), report });
+
+  let completedAssignment = null;
+  if (session.assignmentId) {
+    const asgn = await assignmentRepo.findById(session.assignmentId);
+    if (
+      asgn &&
+      (asgn.assigneeId === participant.userId ||
+        asgn.assigneeEmail === participant.email)
+    ) {
+      completedAssignment = await assignmentRepo.updateById(asgn.id, {
+        status: 'completed',
+        scorePercent: Number(updated?.participants?.[decodedPlayer.pid]?.accuracyPercent) || 0,
+        completedAt: new Date().toISOString(),
+      });
+    }
+  }
+
+  return res.json({
+    success: true,
+    session: serializeSessionForPublic(updated),
+    report,
+    assignment: completedAssignment,
+  });
 });
 
 // POST /api/sessions/:code/join (Issues signed playerToken carrying { code, pid })
@@ -222,6 +255,9 @@ router.post('/:code/join', async (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
   const session = await sessionRepo.findByCodeOrId(clean);
   if (!session) return res.status(404).json({ error: 'Session not found' });
+  if (session.selfPlay) {
+    return res.status(403).json({ error: 'Cannot join another user solo self-play session' });
+  }
 
   // Identify authenticated user optionally from Bearer token
   let userId = null;

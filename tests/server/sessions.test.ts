@@ -527,14 +527,28 @@ describe('Phase 1: Grading, PlayerToken Security, Real Reports & Socket Room Iso
     const launchRes = await request(app)
       .post('/api/sessions/self-play')
       .set('Authorization', `Bearer ${learnerToken}`)
-      .send({ resourceId: pubRes.body.id, avatar: '🐝' });
+      .send({ resourceId: pubRes.body.id, avatar: '🐝', assignmentId: 'asgn_1' });
     expect(launchRes.status).toBe(201);
     expect(launchRes.body.playerToken).toBeTruthy();
     expect(launchRes.body.session.status).toBe('in_progress');
     expect(launchRes.body.session.mode).toBe('live_participant');
+    expect(launchRes.body.session.selfPlay).toBe(true);
     expect(containsKeyDeep(launchRes.body.resource, ['isCorrect', 'answerKey'])).toBeNull();
 
     const code = launchRes.body.session.joinCode;
+
+    // Self-play session must NOT appear in trainer session list, and others cannot join it
+    const trainerSessions = await request(app)
+      .get('/api/sessions')
+      .set('Authorization', `Bearer ${trainerToken}`);
+    expect(trainerSessions.status).toBe(200);
+    expect(trainerSessions.body.some((s: any) => s.joinCode === code)).toBe(false);
+
+    const otherJoin = await request(app)
+      .post(`/api/sessions/${code}/join`)
+      .send({ name: 'Intruder' });
+    expect(otherJoin.status).toBe(403);
+
     const ansRes = await request(app)
       .post(`/api/sessions/${code}/answer`)
       .set('x-player-token', launchRes.body.playerToken)
@@ -553,9 +567,20 @@ describe('Phase 1: Grading, PlayerToken Security, Real Reports & Socket Room Iso
     expect(completeRes.status).toBe(200);
     expect(completeRes.body.session.status).toBe('completed');
     expect(completeRes.body.report.averageScorePercent).toBe(100);
+    expect(completeRes.body.assignment).toBeTruthy();
+    expect(completeRes.body.assignment.id).toBe('asgn_1');
+    expect(completeRes.body.assignment.status).toBe('completed');
+    expect(completeRes.body.assignment.scorePercent).toBe(100);
+
+    // Self-play report must stay filtered out of trainer reports list
+    const trainerReports = await request(app)
+      .get('/api/reports')
+      .set('Authorization', `Bearer ${trainerToken}`);
+    expect(trainerReports.status).toBe(200);
+    expect(trainerReports.body.some((r: any) => r.id === completeRes.body.report.id)).toBe(false);
   });
 
-  it('catches DB errors inside Socket.io handlers and emits session:error instead of crashing', async () => {
+  it('catches DB errors inside Socket.io handlers and emits sanitized session:error instead of crashing', async () => {
     const { token: trainerToken } = await loginAgent(app, 'trainer@quizbee.com', 'Trainer@123');
     const httpServer = http.createServer(app);
     const io = new SocketIOServer(httpServer, { cors: { origin: '*' } });
@@ -570,14 +595,15 @@ describe('Phase 1: Grading, PlayerToken Security, Real Reports & Socket Room Iso
 
     const spy = vi
       .spyOn(sessionRepo, 'findByCodeOrId')
-      .mockRejectedValueOnce(new Error('DB transient error'));
+      .mockRejectedValueOnce(new Error('mongodb://secret-internal-host:27017 timed out'));
 
     try {
       const sockErr = await new Promise<any>((resolve) => {
         client.once('session:error', resolve);
         client.emit('join-session', { sessionCode: 'QUIZ88', role: 'host' });
       });
-      expect(sockErr.error).toMatch(/DB transient error/i);
+      expect(sockErr.error).not.toMatch(/secret-internal-host|27017/i);
+      expect(sockErr.error).toMatch(/Session action failed/i);
     } finally {
       spy.mockRestore();
       client.disconnect();

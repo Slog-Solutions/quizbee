@@ -104,6 +104,7 @@ export const reportService = {
       resourceTitle: session.resourceTitle,
       resourceType: session.resourceType || 'quiz',
       mode: session.mode || 'live_instructor',
+      selfPlay: Boolean(session.selfPlay),
       totalParticipants,
       completionRate: totalParticipants
         ? Math.round(
