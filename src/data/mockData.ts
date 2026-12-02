@@ -23,7 +23,7 @@ export const DEMO_ACCOUNTS = [
     name: 'Marcus Vance',
     title: 'Senior Training Manager',
     department: 'Sales Enablement',
-    portalPath: '/app',
+    portalPath: '/trainer',
     description: 'Authoring & delivery: AI Studio, Quiz/Lesson editor, Live session hosting & roleplay.',
     badgeColor: 'border-purple-500 bg-purple-50 text-purple-700',
   },

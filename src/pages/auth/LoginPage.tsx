@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Logo } from '../../components/common/Logo';
 import { useQuizbee } from '../../context/QuizbeeContext';
+import { DEMO_ACCOUNTS } from '../../data/mockData';
 import {
   ArrowRight,
   Lock,
@@ -10,6 +11,8 @@ import {
   EyeOff,
   AlertCircle,
   ShieldCheck,
+  KeyRound,
+  ChevronDown,
 } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
@@ -22,16 +25,16 @@ export const LoginPage: React.FC = () => {
   const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showDemoDrawer, setShowDemoDrawer] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const performLogin = async (idToUse: string, pwToUse: string) => {
     setErrorMessage(null);
     setIsLoading(true);
 
     try {
-      const result = await login(loginId, password);
+      const result = await login(idToUse, pwToUse);
       if (result.success) {
         const destination =
           fromLocation && fromLocation !== '/login' ? fromLocation : result.rolePortal || '/learn';
@@ -43,6 +46,20 @@ export const LoginPage: React.FC = () => {
       setErrorMessage('Authentication request failed. Please check your network and credentials.');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performLogin(loginId, password);
+  };
+
+  const handleFillAccount = (account: (typeof DEMO_ACCOUNTS)[number], autoSubmit: boolean) => {
+    setLoginId(account.email);
+    setPassword(account.password);
+    setErrorMessage(null);
+    if (autoSubmit) {
+      performLogin(account.email, account.password);
     }
   };
 
@@ -137,6 +154,68 @@ export const LoginPage: React.FC = () => {
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+
+          {/* Compact Toggle Button for Demo Credentials */}
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => setShowDemoDrawer((prev) => !prev)}
+              className="w-full py-2.5 px-4 rounded-xl font-bold text-xs text-[#3D172D] bg-[#FFF8F4] border border-[#E8DDE4] hover:border-[#FF319F] transition-all flex items-center justify-between cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <KeyRound className="w-3.5 h-3.5 text-[#FF319F]" />
+                <span>Demo Credentials (All 4 Roles)</span>
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-[#756873] transition-transform ${
+                  showDemoDrawer ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {showDemoDrawer && (
+              <div className="p-3 rounded-2xl bg-[#FFF8F4] border border-[#E8DDE4] space-y-2">
+                {DEMO_ACCOUNTS.map((acc) => (
+                  <div
+                    key={acc.role}
+                    className="p-2.5 rounded-xl bg-white border border-[#E8DDE4] flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 mb-0.5">
+                        <span
+                          className={`font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full border text-[9px] ${acc.badgeColor}`}
+                        >
+                          {acc.role}
+                        </span>
+                        <span className="font-bold text-[#3D172D] truncate">{acc.name}</span>
+                      </div>
+                      <p className="font-mono text-[10px] text-[#756873] truncate">
+                        {acc.email} • <span className="text-[#3D172D] font-bold">{acc.password}</span>
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleFillAccount(acc, false)}
+                        className="px-2 py-1 rounded-lg border border-[#E8DDE4] text-[10px] font-bold text-[#756873] hover:text-[#3D172D] hover:border-[#FF319F] cursor-pointer"
+                      >
+                        Fill
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isLoading}
+                        onClick={() => handleFillAccount(acc, true)}
+                        className="px-2.5 py-1 rounded-lg bg-[#3D172D] text-white text-[10px] font-bold hover:bg-[#FF319F] hover:text-[#3D172D] transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        Sign In
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           <div className="text-center pt-2 border-t border-[#F5EFF2]">
             <p className="text-xs text-[#756873]">
