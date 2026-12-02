@@ -1,13 +1,12 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import { User } from '../models/User.js';
-import { SEED_USERS } from '../data/seedData.js';
 import { getDbStatus } from '../config/db.js';
 import { authenticateToken, requireRoles, generateToken } from '../middleware/auth.js';
 import { recordAuditEvent } from '../utils/auditStore.js';
+import { store } from '../services/dataStore.js';
 
 const router = express.Router();
-let inMemoryUsers = [...SEED_USERS];
 
 /**
  * POST /api/auth/login
@@ -26,7 +25,7 @@ router.post('/login', async (req, res) => {
   }
 
   // Find user by email, alternateEmail, loginId, or id
-  let user = inMemoryUsers.find(
+  let user = store.users.find(
     (u) =>
       u.email.toLowerCase() === identifier ||
       (u.alternateEmail && u.alternateEmail.toLowerCase() === identifier) ||
@@ -121,7 +120,7 @@ function getRoleDefaultPortal(role) {
     case 'admin':
       return '/admin';
     case 'trainer':
-      return '/app';
+      return '/trainer';
     case 'manager':
       return '/manager';
     case 'learner':
@@ -136,7 +135,7 @@ function getRoleDefaultPortal(role) {
  * Returns current authenticated user and role permissions
  */
 router.get('/me', authenticateToken, async (req, res) => {
-  const user = inMemoryUsers.find((u) => u.id === req.user.id) || req.user;
+  const user = store.users.find((u) => u.id === req.user.id) || req.user;
   const safeUser = {
     id: user.id,
     name: user.name,
@@ -189,7 +188,7 @@ router.get('/users', authenticateToken, requireRoles('admin', 'manager'), async 
     } catch {}
   }
 
-  const safeUsers = inMemoryUsers.map((u) => ({
+  const safeUsers = store.users.map((u) => ({
     id: u.id,
     name: u.name,
     email: u.email,
@@ -199,9 +198,69 @@ router.get('/users', authenticateToken, requireRoles('admin', 'manager'), async 
     organizationName: u.organizationName,
     department: u.department,
     jobTitle: u.jobTitle,
+    status: u.status || 'Active',
   }));
 
   return res.json(safeUsers);
+});
+
+/**
+ * POST /api/auth/invite
+ * Protected: Admin ONLY (Invite member with explicit role & department)
+ */
+router.post('/invite', authenticateToken, requireRoles('admin'), async (req, res) => {
+  const { name, email, role = 'learner', department = 'Engineering', jobTitle = 'Team Member' } = req.body;
+  if (!email) return res.status(400).json({ error: 'Corporate email is required' });
+
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const validRoles = ['admin', 'trainer', 'manager', 'learner'];
+  if (!validRoles.includes(role)) {
+    return res.status(400).json({ error: 'Invalid role specified' });
+  }
+
+  if (store.users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
+    return res.status(409).json({ error: 'User with this email already exists' });
+  }
+
+  const tempPasswordHash = await bcrypt.hash('Welcome@123', 10);
+  const invitedUser = {
+    id: 'usr_' + Math.random().toString(36).substring(2, 9),
+    name: name || normalizedEmail.split('@')[0].replace('.', ' '),
+    email: normalizedEmail,
+    passwordHash: tempPasswordHash,
+    role,
+    organizationId: req.user.organizationId || 'org_acme',
+    organizationName: req.user.organizationName || 'Acme Technologies Inc.',
+    department,
+    jobTitle,
+    status: 'Pending Invite',
+    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
+  };
+
+  store.users.push(invitedUser);
+
+  recordAuditEvent({
+    event: 'Member Invited',
+    details: `Admin ${req.user.email} invited ${invitedUser.email} as [${role}] in ${department}`,
+    actor: req.user.email,
+    actorRole: 'admin',
+    status: 'success',
+    ip: req.ip || 'unknown',
+  });
+
+  return res.status(201).json({
+    success: true,
+    user: {
+      id: invitedUser.id,
+      name: invitedUser.name,
+      email: invitedUser.email,
+      role: invitedUser.role,
+      department: invitedUser.department,
+      jobTitle: invitedUser.jobTitle,
+      status: invitedUser.status,
+      avatar: invitedUser.avatar,
+    },
+  });
 });
 
 /**
@@ -219,7 +278,7 @@ router.patch('/users/:id/role', authenticateToken, requireRoles('admin'), async 
     });
   }
 
-  const user = inMemoryUsers.find((u) => u.id === req.params.id);
+  const user = store.users.find((u) => u.id === req.params.id);
   if (!user) {
     return res.status(404).json({ error: 'User not found' });
   }
@@ -267,7 +326,7 @@ router.post('/register', async (req, res) => {
   }
 
   const normalizedEmail = String(email).trim().toLowerCase();
-  const existing = inMemoryUsers.find((u) => u.email.toLowerCase() === normalizedEmail);
+  const existing = store.users.find((u) => u.email.toLowerCase() === normalizedEmail);
   if (existing) {
     return res.status(409).json({ error: 'An account with this email already exists' });
   }
@@ -286,7 +345,7 @@ router.post('/register', async (req, res) => {
     avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
   };
 
-  inMemoryUsers.push(newUser);
+  store.users.push(newUser);
 
   if (getDbStatus()) {
     try {

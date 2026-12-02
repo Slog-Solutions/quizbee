@@ -1,8 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { Logo } from '../../components/common/Logo';
-import { RoleSwitcher } from '../../components/common/RoleSwitcher';
+import { apiRequest } from '../../utils/api';
 import {
   BookOpen,
   CheckCircle2,
@@ -17,14 +17,38 @@ import {
   User,
   History,
   Sliders,
+  LogOut,
 } from 'lucide-react';
 
-export const LearnerHomePage: React.FC = () => {
-  const { currentUser, resources, courses } = useQuizbee();
-  const navigate = useNavigate();
+interface LearnerAssignment {
+  id: string;
+  resourceId: string;
+  resourceTitle: string;
+  resourceType: string;
+  dueDate: string;
+  mandatory: boolean;
+  status: string;
+  scorePercent: number;
+}
 
-  const mandatoryActivities = resources.filter((r) => r.complianceRequired);
-  const optionalActivities = resources.filter((r) => !r.complianceRequired);
+export const LearnerHomePage: React.FC = () => {
+  const { currentUser, resources, courses, logout } = useQuizbee();
+  const navigate = useNavigate();
+  const [assignments, setAssignments] = useState<LearnerAssignment[]>([]);
+
+  useEffect(() => {
+    apiRequest<{ assignments: LearnerAssignment[] }>('/api/learn/dashboard')
+      .then(({ ok, data }) => {
+        if (ok && Array.isArray(data?.assignments)) {
+          setAssignments(data.assignments);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const mandatoryActivities = resources.filter((r) => r.complianceRequired && r.status === 'published');
+  const optionalActivities = resources.filter((r) => !r.complianceRequired && r.status === 'published');
+  const pendingCount = assignments.filter((a) => a.status !== 'completed').length || mandatoryActivities.length;
 
   return (
     <div className="min-h-screen bg-[#FFF8F4] flex flex-col justify-between">
@@ -46,8 +70,6 @@ export const LearnerHomePage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-3">
-          <RoleSwitcher />
-
           <Link
             to="/join"
             className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#3D172D] text-white hover:bg-[#21151E]"
@@ -55,12 +77,16 @@ export const LearnerHomePage: React.FC = () => {
             Enter PIN
           </Link>
 
-          <Link
-            to="/app"
-            className="hidden sm:inline-flex items-center gap-1 text-xs font-bold text-[#FF319F] hover:underline"
+          <button
+            onClick={() => {
+              logout();
+              navigate('/login');
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold text-[#756873] hover:text-rose-600 hover:bg-rose-50 border border-[#E8DDE4] transition-colors cursor-pointer"
           >
-            <span>Trainer Studio →</span>
-          </Link>
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sign Out</span>
+          </button>
         </div>
       </header>
 
@@ -77,7 +103,7 @@ export const LearnerHomePage: React.FC = () => {
                 Good afternoon, {currentUser.name}!
               </h1>
               <p className="text-xs text-[#FFC48A]/80">
-                You have <strong>1 mandatory compliance activity</strong> due before November 30.
+                You have <strong>{pendingCount} pending learning {pendingCount === 1 ? 'activity' : 'activities'}</strong> assigned to your profile.
               </p>
             </div>
 

@@ -1,28 +1,35 @@
 import express from 'express';
 import { Resource } from '../models/Resource.js';
-import { SEED_RESOURCES } from '../data/seedData.js';
 import { getDbStatus } from '../config/db.js';
 import { authenticateToken, requireRoles } from '../middleware/auth.js';
 import { registerResourceInStore } from '../utils/sessionStore.js';
+import { store } from '../services/dataStore.js';
 
 const router = express.Router();
-let inMemoryResources = [...SEED_RESOURCES];
 
-// GET /api/resources (Public / authenticated list)
-router.get('/', async (req, res) => {
+// GET /api/resources (Row-level RBAC: Learners only see published resources)
+router.get('/', authenticateToken, async (req, res) => {
+  let list = store.resources;
   if (getDbStatus()) {
     try {
       const dbResources = await Resource.find();
-      if (dbResources.length > 0) return res.json(dbResources);
+      if (dbResources.length > 0) list = dbResources;
     } catch {}
   }
-  return res.json(inMemoryResources);
+
+  if (req.user.role === 'learner') {
+    return res.json(list.filter((r) => r.status === 'published'));
+  }
+  return res.json(list);
 });
 
 // GET /api/resources/:id
-router.get('/:id', async (req, res) => {
-  const item = inMemoryResources.find((r) => r.id === req.params.id);
+router.get('/:id', authenticateToken, async (req, res) => {
+  const item = store.resources.find((r) => r.id === req.params.id);
   if (!item) return res.status(404).json({ error: 'Resource not found' });
+  if (req.user.role === 'learner' && item.status !== 'published') {
+    return res.status(403).json({ error: 'Forbidden: Draft resources are not accessible to learners' });
+  }
   return res.json(item);
 });
 
@@ -37,7 +44,7 @@ router.post('/', authenticateToken, requireRoles('admin', 'trainer'), async (req
     updatedAt: new Date().toISOString(),
   };
 
-  inMemoryResources.unshift(newResource);
+  store.resources.unshift(newResource);
   registerResourceInStore(newResource);
 
   if (getDbStatus()) {
@@ -51,28 +58,28 @@ router.post('/', authenticateToken, requireRoles('admin', 'trainer'), async (req
 
 // PUT /api/resources/:id (RBAC: Admin & Trainer only)
 router.put('/:id', authenticateToken, requireRoles('admin', 'trainer'), async (req, res) => {
-  const idx = inMemoryResources.findIndex((r) => r.id === req.params.id);
+  const idx = store.resources.findIndex((r) => r.id === req.params.id);
   if (idx === -1) return res.status(404).json({ error: 'Resource not found' });
 
-  inMemoryResources[idx] = {
-    ...inMemoryResources[idx],
+  store.resources[idx] = {
+    ...store.resources[idx],
     ...req.body,
     updatedAt: new Date().toISOString(),
   };
-  registerResourceInStore(inMemoryResources[idx]);
+  registerResourceInStore(store.resources[idx]);
 
   if (getDbStatus()) {
     try {
-      await Resource.findOneAndUpdate({ id: req.params.id }, inMemoryResources[idx]);
+      await Resource.findOneAndUpdate({ id: req.params.id }, store.resources[idx]);
     } catch {}
   }
 
-  return res.json(inMemoryResources[idx]);
+  return res.json(store.resources[idx]);
 });
 
 // DELETE /api/resources/:id (RBAC: Admin & Trainer only)
 router.delete('/:id', authenticateToken, requireRoles('admin', 'trainer'), async (req, res) => {
-  inMemoryResources = inMemoryResources.filter((r) => r.id !== req.params.id);
+  store.resources = store.resources.filter((r) => r.id !== req.params.id);
 
   if (getDbStatus()) {
     try {

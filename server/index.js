@@ -16,6 +16,8 @@ import sessionRoutes from './routes/sessionRoutes.js';
 import reportRoutes from './routes/reportRoutes.js';
 import aiRoutes from './routes/aiRoutes.js';
 import auditRoutes from './routes/auditRoutes.js';
+import managerRoutes from './routes/managerRoutes.js';
+import learnerRoutes from './routes/learnerRoutes.js';
 
 // Import Socket Controller
 import { initSessionSocket } from './sockets/sessionSocket.js';
@@ -99,6 +101,8 @@ app.use('/api/sessions', sessionRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/audit', auditRoutes);
+app.use('/api/manager', managerRoutes);
+app.use('/api/learn', learnerRoutes);
 
 // 404 Route handler for unrecognized API routes
 app.use('/api', (req, res) => {

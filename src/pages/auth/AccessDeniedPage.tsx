@@ -33,7 +33,7 @@ export const AccessDeniedPage: React.FC<AccessDeniedPageProps> = ({
       case 'admin':
         return '/admin';
       case 'trainer':
-        return '/app';
+        return '/trainer';
       case 'manager':
         return '/manager';
       case 'learner':

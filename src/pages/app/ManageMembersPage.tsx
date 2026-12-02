@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useQuizbee } from '../../context/QuizbeeContext';
+import { apiRequest } from '../../utils/api';
 import { AppHeader } from '../../components/app/AppHeader';
 import { Sidebar } from '../../components/app/Sidebar';
 import { UserRole } from '../../types';
@@ -20,42 +21,62 @@ export const ManageMembersPage: React.FC = () => {
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [search, setSearch] = useState('');
 
-  // Sample organization roster
-  const [members, setMembers] = useState([
-    { id: 'u1', name: 'Sarah Jenkins', email: 's.jenkins@acmecloud.internal', role: 'admin', department: 'People & L&D', status: 'Active' },
-    { id: 'u2', name: 'Marcus Vance', email: 'm.vance@acmecloud.internal', role: 'trainer', department: 'Sales Enablement', status: 'Active' },
-    { id: 'u3', name: 'Elena Rostova', email: 'e.rostova@acmecloud.internal', role: 'manager', department: 'Engineering', status: 'Active' },
-    { id: 'u4', name: 'Alex Rivera', email: 'a.rivera@acmecloud.internal', role: 'learner', department: 'Product Engineering', status: 'Active' },
-    { id: 'u5', name: 'David Kim', email: 'd.kim@acmecloud.internal', role: 'learner', department: 'Sales', status: 'Active' },
-    { id: 'u6', name: 'Priya Sharma', email: 'p.sharma@acmecloud.internal', role: 'learner', department: 'Security', status: 'Active' },
-    { id: 'u7', name: 'Hannah Scott', email: 'h.scott@acmecloud.internal', role: 'learner', department: 'Marketing', status: 'Pending Invite' },
-  ]);
+  const [members, setMembers] = useState<Array<{ id: string; name: string; email: string; role: string; department: string; status: string }>>([]);
+
+  useEffect(() => {
+    apiRequest<Array<{ id: string; name: string; email: string; role: string; department?: string; status?: string }>>('/api/auth/users')
+      .then(({ ok, data }) => {
+        if (ok && Array.isArray(data)) {
+          setMembers(
+            data.map((u) => ({
+              id: u.id,
+              name: u.name,
+              email: u.email,
+              role: u.role,
+              department: u.department || 'Operations',
+              status: u.status || 'Active',
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<UserRole>('learner');
   const [inviteDept, setInviteDept] = useState('Product Engineering');
 
-  const handleSendInvite = (e: React.FormEvent) => {
+  const handleSendInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inviteEmail.trim()) return;
 
-    setMembers((prev) => [
-      ...prev,
-      {
-        id: 'u_' + Math.random().toString(36).substring(2, 9),
-        name: inviteEmail.split('@')[0].replace('.', ' '),
+    const { ok, data } = await apiRequest<{
+      success?: boolean;
+      error?: string;
+      user?: { id: string; name: string; email: string; role: string; department: string; status: string };
+    }>('/api/auth/invite', {
+      method: 'POST',
+      body: JSON.stringify({
         email: inviteEmail.trim(),
         role: inviteRole,
         department: inviteDept,
-        status: 'Pending Invite',
-      },
-    ]);
-
-    addToast({
-      type: 'success',
-      title: 'Invitation Sent',
-      message: `Invited ${inviteEmail} as ${inviteRole.toUpperCase()}`,
+      }),
     });
+
+    if (ok && data?.user) {
+      setMembers((prev) => [data.user!, ...prev]);
+      addToast({
+        type: 'success',
+        title: 'Invitation Sent',
+        message: `Invited ${inviteEmail} as ${inviteRole.toUpperCase()}`,
+      });
+    } else {
+      addToast({
+        type: 'error',
+        title: 'Invite Failed',
+        message: data?.error || 'Could not invite member.',
+      });
+    }
 
     setInviteEmail('');
     setInviteModalOpen(false);

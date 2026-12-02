@@ -80,12 +80,12 @@ export const AdminPortalPage: React.FC = () => {
           <div className="flex items-center gap-3">
             {/* Quick Switcher for Admins to view other portals */}
             <div className="hidden md:flex items-center gap-1.5 bg-[#FFF8F4] p-1 rounded-xl border border-[#E8DDE4] text-xs">
-              <span className="text-[10px] font-bold text-[#756873] px-2">Jump to:</span>
+              <span className="text-[10px] font-bold text-[#756873] px-2">Portals:</span>
               <Link
-                to="/app"
+                to="/trainer"
                 className="px-2.5 py-1 rounded-lg font-bold text-[#3D172D] hover:bg-white hover:shadow-xs transition-all"
               >
-                Trainer Workspace
+                Trainer Studio
               </Link>
               <Link
                 to="/manager"
@@ -147,18 +147,25 @@ export const AdminPortalPage: React.FC = () => {
 
           <div className="flex flex-wrap gap-2">
             <Link
-              to="/app/manage-members"
+              to="/admin/members"
               className="px-4 py-2.5 rounded-xl bg-white text-[#3D172D] font-bold text-xs hover:bg-[#FFF8F4] transition-all flex items-center gap-1.5 shadow-sm"
             >
               <Users className="w-3.5 h-3.5 text-[#FF319F]" />
               <span>Manage Members</span>
             </Link>
             <Link
-              to="/app/billing"
+              to="/admin/billing"
               className="px-4 py-2.5 rounded-xl bg-white/10 text-white font-bold text-xs hover:bg-white/20 transition-all flex items-center gap-1.5 border border-white/20"
             >
               <CreditCard className="w-3.5 h-3.5 text-[#FFC48A]" />
               <span>Billing & Plan</span>
+            </Link>
+            <Link
+              to="/admin/integrations"
+              className="px-4 py-2.5 rounded-xl bg-white/10 text-white font-bold text-xs hover:bg-white/20 transition-all flex items-center gap-1.5 border border-white/20"
+            >
+              <Workflow className="w-3.5 h-3.5 text-[#FFC48A]" />
+              <span>SSO & LMS</span>
             </Link>
           </div>
         </div>

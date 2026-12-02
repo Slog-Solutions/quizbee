@@ -31,7 +31,7 @@ export const Navbar: React.FC = () => {
     : currentUser?.role === 'admin'
     ? '/admin'
     : currentUser?.role === 'trainer'
-    ? '/app'
+    ? '/trainer'
     : currentUser?.role === 'manager'
     ? '/manager'
     : '/learn';

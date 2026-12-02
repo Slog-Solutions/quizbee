@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { apiRequest } from '../../utils/api';
 import { Logo } from '../../components/common/Logo';
@@ -29,68 +29,45 @@ export const ManagerPortalPage: React.FC = () => {
   const [selectedResource, setSelectedResource] = useState(resources[0]?.id || '');
   const [dueDate, setDueDate] = useState('2026-12-01');
 
-  // Department Team Members
-  const [teamMembers, setTeamMembers] = useState([
-    {
-      id: 'usr_learner_1',
-      name: 'Alex Rivera',
-      email: 'learner@quizbee.com',
-      avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150',
-      role: 'learner',
-      title: 'Full-Stack Software Engineer',
-      assignedActivities: 3,
-      completedActivities: 3,
-      complianceStatus: 'completed',
-      lastActive: 'Today, 11:20 AM',
-      accuracyPercent: 94,
-    },
-    {
-      id: 'tm_2',
-      name: 'Jessica Wu',
-      email: 'j.wu@acmecloud.internal',
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-      role: 'learner',
-      title: 'Senior DevOps Specialist',
-      assignedActivities: 3,
-      completedActivities: 2,
-      complianceStatus: 'in_progress',
-      lastActive: 'Yesterday',
-      accuracyPercent: 88,
-    },
-    {
-      id: 'tm_3',
-      name: 'David Kim',
-      email: 'd.kim@acmecloud.internal',
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150',
-      role: 'learner',
-      title: 'Cloud Security Analyst',
-      assignedActivities: 3,
-      completedActivities: 3,
-      complianceStatus: 'completed',
-      lastActive: 'Nov 12, 2026',
-      accuracyPercent: 98,
-    },
-    {
-      id: 'tm_4',
-      name: 'Priya Sharma',
-      email: 'p.sharma@acmecloud.internal',
-      avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150',
-      role: 'learner',
-      title: 'Data Platform Engineer',
-      assignedActivities: 3,
-      completedActivities: 1,
-      complianceStatus: 'overdue',
-      lastActive: 'Nov 04, 2026',
-      accuracyPercent: 76,
-    },
-  ]);
+  // Department Team Members fetched from /api/manager/team
+  const [teamMembers, setTeamMembers] = useState<Array<{
+    id: string;
+    name: string;
+    email: string;
+    avatar: string;
+    title: string;
+    assignedActivities: number;
+    completedActivities: number;
+    complianceStatus: string;
+    lastActive: string;
+    accuracyPercent: number;
+  }>>([]);
+
+  const fetchTeam = () => {
+    apiRequest<{ team: typeof teamMembers }>('/api/manager/team')
+      .then(({ ok, data }) => {
+        if (ok && Array.isArray(data?.team)) {
+          setTeamMembers(data.team);
+        }
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    fetchTeam();
+  }, []);
 
   const filteredMembers = teamMembers.filter((m) => {
     if (filterStatus === 'all') return true;
     return m.complianceStatus === filterStatus;
   });
 
-  const handleSendReminder = (memberName: string) => {
+  const handleSendReminder = async (memberName: string, memberEmail?: string) => {
+    await apiRequest('/api/manager/remind', {
+      method: 'POST',
+      body: JSON.stringify({ memberName, memberEmail }),
+    }).catch(() => {});
+
     addToast({
       type: 'info',
       title: 'Compliance Ping Delivered',
@@ -101,15 +78,16 @@ export const ManagerPortalPage: React.FC = () => {
   const handleAssignSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const resource = resources.find((r) => r.id === selectedResource);
-    await apiRequest('/api/groups/grp_eng/assign', {
+    await apiRequest('/api/manager/assign', {
       method: 'POST',
       body: JSON.stringify({
         resourceId: selectedResource,
-        resourceTitle: resource?.title || 'Selected Module',
         dueDate,
+        mandatory: true,
       }),
     }).catch(() => {});
 
+    fetchTeam();
     addToast({
       type: 'success',
       title: 'Activity Assigned to Department',
@@ -171,15 +149,7 @@ export const ManagerPortalPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3">
-            <Link
-              to="/learn"
-              className="px-3 py-1.5 rounded-xl font-bold text-xs text-[#3D172D] bg-[#FFF8F4] border border-[#E8DDE4] hover:border-[#FF319F] transition-all flex items-center gap-1.5"
-            >
-              <GraduationCap className="w-3.5 h-3.5 text-emerald-600" />
-              <span>My Learner View</span>
-            </Link>
-
-            <div className="flex items-center gap-2 border-l border-[#E8DDE4] pl-3">
+            <div className="flex items-center gap-2 pl-3">
               <img
                 src={currentUser.avatar}
                 alt={currentUser.name}
@@ -367,7 +337,7 @@ export const ManagerPortalPage: React.FC = () => {
                     <td className="py-3.5 px-3 text-right">
                       {member.complianceStatus !== 'completed' ? (
                         <button
-                          onClick={() => handleSendReminder(member.name)}
+                          onClick={() => handleSendReminder(member.name, member.email)}
                           className="px-2.5 py-1 rounded-lg bg-[#FFF8F4] border border-[#FFC48A] text-[#3D172D] font-bold text-[11px] hover:bg-[#FF319F] hover:border-[#FF319F] hover:text-[#3D172D] transition-all flex items-center gap-1 ml-auto cursor-pointer"
                         >
                           <Send className="w-3 h-3" />
