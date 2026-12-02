@@ -13,7 +13,7 @@ import type { Permission } from '../../shared/permissions';
 import { INITIAL_ROLEPLAYS } from '../data/mockData';
 import { apiRequest } from '../utils/api';
 import { ToastProvider, ToastMessage, useToast } from './ToastContext';
-import { AuthProvider, useAuth } from './AuthContext';
+import { AuthProvider, useAuth, type RegisterPayload } from './AuthContext';
 import { LiveProvider, useLive } from './LiveContext';
 import {
   useResourcesQuery,
@@ -34,13 +34,7 @@ interface QuizbeeContextType {
   isAuthenticated: boolean;
   isLoadingAuth: boolean;
   login: (loginId: string, password: string) => Promise<{ success: boolean; error?: string; rolePortal?: string }>;
-  register: (payload: {
-    name: string;
-    email: string;
-    password: string;
-    organizationName?: string;
-    department?: string;
-  }) => Promise<{ success: boolean; error?: string; rolePortal?: string }>;
+  register: (payload: RegisterPayload) => Promise<{ success: boolean; error?: string; rolePortal?: string }>;
   logout: () => Promise<void>;
   switchRole: (role: UserRole) => void;
   updateCurrentUser: (userData: Partial<User>) => void;
@@ -117,7 +111,10 @@ const QuizbeeFacadeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const canListUsers =
     auth.isAuthenticated &&
-    Boolean(auth.currentUser && (auth.currentUser.role === 'admin' || auth.currentUser.role === 'manager'));
+    Boolean(
+      auth.currentUser &&
+        ['admin', 'manager', 'school_admin', 'district_admin'].includes(auth.currentUser.role)
+    );
 
   const resourcesQuery = useResourcesQuery(auth.isAuthenticated);
   const coursesQuery = useCoursesQuery(auth.isAuthenticated);

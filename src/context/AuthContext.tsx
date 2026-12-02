@@ -14,6 +14,20 @@ import { useToast } from './ToastContext';
 
 const USER_STORAGE_KEY = 'quizbee_v2_user';
 
+export interface RegisterPayload {
+  name: string;
+  email?: string;
+  username?: string;
+  password: string;
+  role?: 'learner' | 'teacher' | 'student';
+  organizationName?: string;
+  department?: string;
+  schoolId?: string;
+  schoolName?: string;
+  gradeLevel?: string;
+  isMinor?: boolean;
+}
+
 interface AuthContextType {
   currentUser: User | null;
   token: string | null;
@@ -21,13 +35,8 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoadingAuth: boolean;
   login: (loginId: string, password: string) => Promise<{ success: boolean; error?: string; rolePortal?: string }>;
-  register: (payload: {
-    name: string;
-    email: string;
-    password: string;
-    organizationName?: string;
-    department?: string;
-  }) => Promise<{ success: boolean; error?: string; rolePortal?: string }>;
+  register: (payload: RegisterPayload) => Promise<{ success: boolean; error?: string; rolePortal?: string }>;
+  applyAuthSession: (token: string, user: User) => void;
   logout: () => Promise<void>;
   updateCurrentUser: (userData: Partial<User>) => void;
   hasRole: (allowed: UserRole[]) => boolean;
@@ -213,13 +222,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const register = async (payload: {
-    name: string;
-    email: string;
-    password: string;
-    organizationName?: string;
-    department?: string;
-  }) => {
+  const applyAuthSession = (nextToken: string, nextUser: User) => {
+    setAuthToken(nextToken);
+    setToken(nextToken);
+    setCurrentUser(nextUser);
+    reconnectSocketWithAuth();
+  };
+
+  const register = async (payload: RegisterPayload) => {
     try {
       const { ok, data } = await apiRequest<{
         success?: boolean;
@@ -233,10 +243,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       if (ok && data.success && data.token && data.user) {
-        setAuthToken(data.token);
-        setToken(data.token);
-        setCurrentUser(data.user);
-        reconnectSocketWithAuth();
+        applyAuthSession(data.token, data.user);
         addToast({
           type: 'success',
           title: 'Account Created',
@@ -286,6 +293,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoadingAuth,
         login,
         register,
+        applyAuthSession,
         logout,
         updateCurrentUser,
         hasRole,

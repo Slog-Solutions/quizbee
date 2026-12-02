@@ -1,6 +1,7 @@
 import express from 'express';
 import { nanoid } from 'nanoid';
-import { authenticateToken, requireRoles } from '../middleware/auth.js';
+import { authenticateToken } from '../middleware/auth.js';
+import { requirePermission, scopeFilter } from '../auth/rbac.js';
 import { userRepo } from '../repositories/userRepo.js';
 import { assignmentRepo } from '../repositories/assignmentRepo.js';
 import { resourceRepo } from '../repositories/resourceRepo.js';
@@ -8,10 +9,13 @@ import { auditRepo } from '../repositories/auditRepo.js';
 
 const router = express.Router();
 
-// GET /api/manager/team (RBAC: Manager & Admin)
-router.get('/team', authenticateToken, requireRoles('admin', 'manager'), async (req, res) => {
+// GET /api/manager/team (Permission: org.users.read + corporate org scope)
+router.get('/team', authenticateToken, requirePermission('org.users.read'), async (req, res) => {
   const managerDept = req.user.department || 'Engineering';
-  const allLearners = await userRepo.findAllSafe({ role: 'learner' });
+  const allLearners = await userRepo.findAllSafe({
+    role: 'learner',
+    ...scopeFilter(req.scope, 'user'),
+  });
 
   const learners = allLearners.filter((u) => {
     if (req.user.role === 'admin') return true;
@@ -68,8 +72,8 @@ router.get('/team', authenticateToken, requireRoles('admin', 'manager'), async (
   });
 });
 
-// POST /api/manager/assign (Create real assignments for team - RBAC: Manager & Admin)
-router.post('/assign', authenticateToken, requireRoles('admin', 'manager'), async (req, res) => {
+// POST /api/manager/assign (Create real assignments for team - Permission: assignment.assign)
+router.post('/assign', authenticateToken, requirePermission('assignment.assign'), async (req, res) => {
   const { resourceId, dueDate, mandatory = true } = req.body;
   const resource = await resourceRepo.findById(resourceId);
   if (!resource) {
@@ -77,7 +81,10 @@ router.post('/assign', authenticateToken, requireRoles('admin', 'manager'), asyn
   }
 
   const managerDept = req.user.department || 'Engineering';
-  const targetLearners = await userRepo.findAllSafe({ role: 'learner' });
+  const targetLearners = await userRepo.findAllSafe({
+    role: 'learner',
+    ...scopeFilter(req.scope, 'user'),
+  });
 
   const toCreate = targetLearners.map((learner) => ({
     id: `asgn_${nanoid(8)}`,
@@ -115,7 +122,7 @@ router.post('/assign', authenticateToken, requireRoles('admin', 'manager'), asyn
 });
 
 // POST /api/manager/remind
-router.post('/remind', authenticateToken, requireRoles('admin', 'manager'), async (req, res) => {
+router.post('/remind', authenticateToken, requirePermission('assignment.assign'), async (req, res) => {
   const { memberEmail, memberName } = req.body;
   await auditRepo.record({
     event: 'Compliance Reminder Sent',

@@ -2,6 +2,7 @@ import React from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { UserRole } from '../../types';
+import { ROLE_PORTAL, ROLE_BADGE, ROLE_LABEL } from '../../../shared/roles';
 import { Logo } from '../../components/common/Logo';
 import {
   ShieldAlert,
@@ -28,37 +29,10 @@ export const AccessDeniedPage: React.FC<AccessDeniedPageProps> = ({
 
   const currentRole = propRole || currentUser?.role || 'learner';
 
-  const getPortalDestination = (role: UserRole) => {
-    switch (role) {
-      case 'admin':
-        return '/admin';
-      case 'trainer':
-        return '/trainer';
-      case 'manager':
-        return '/manager';
-      case 'learner':
-        return '/learn';
-      default:
-        return '/learn';
-    }
-  };
+  const myPortal = ROLE_PORTAL[currentRole] || '/learn';
 
-  const myPortal = getPortalDestination(currentRole);
-
-  const getRoleBadgeStyle = (role: string) => {
-    switch (role) {
-      case 'admin':
-        return 'bg-rose-100 text-rose-800 border-rose-300';
-      case 'trainer':
-        return 'bg-purple-100 text-purple-800 border-purple-300';
-      case 'manager':
-        return 'bg-amber-100 text-amber-800 border-amber-300';
-      case 'learner':
-        return 'bg-blue-100 text-blue-800 border-blue-300';
-      default:
-        return 'bg-gray-100 text-gray-800 border-gray-300';
-    }
-  };
+  const getRoleBadgeStyle = (role: UserRole) =>
+    ROLE_BADGE[role] || 'bg-gray-100 text-gray-800 border-gray-300';
 
   return (
     <div className="min-h-screen bg-[#FFF8F4] flex flex-col justify-between p-4 sm:p-6">
@@ -145,7 +119,7 @@ export const AccessDeniedPage: React.FC<AccessDeniedPageProps> = ({
               onClick={() => navigate(myPortal)}
               className="w-full py-3 px-4 rounded-xl font-black text-xs sm:text-sm text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] shadow-md shadow-[#FF319F]/20 hover:scale-[1.01] transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>Return to My Authorized Portal ({currentRole.toUpperCase()})</span>
+              <span>Return to My Authorized Portal ({ROLE_LABEL[currentRole] || currentRole.toUpperCase()})</span>
               <ArrowRight className="w-4 h-4" />
             </button>
 

@@ -16,6 +16,7 @@ const GroupSchema = new mongoose.Schema(
     department: { type: String, required: true },
     description: { type: String, default: '' },
     color: { type: String, default: '#FF319F' },
+    orgId: { type: String, default: 'org_acme', index: true },
     memberCount: { type: Number, default: 0 },
     members: [GroupMemberSchema],
   },

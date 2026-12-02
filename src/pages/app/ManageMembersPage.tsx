@@ -47,6 +47,8 @@ export const ManageMembersPage: React.FC = () => {
     const { ok, data } = await apiRequest<{
       success?: boolean;
       error?: string;
+      inviteUrl?: string;
+      invite?: { id: string; name: string; email: string; role: string; department: string };
       user?: { id: string; name: string; email: string; role: string; department: string; status: string };
     }>('/api/auth/invite', {
       method: 'POST',
@@ -58,12 +60,22 @@ export const ManageMembersPage: React.FC = () => {
       }),
     });
 
-    if (ok && data?.user) {
-      setMembers((prev) => [data.user!, ...prev]);
+    if (ok && (data?.user || data?.invite)) {
+      const added = data.user || {
+        id: data.invite!.id,
+        name: data.invite!.name || inviteEmail.trim(),
+        email: data.invite!.email,
+        role: data.invite!.role,
+        department: data.invite!.department || inviteDept,
+        status: 'Pending Invite',
+      };
+      setMembers((prev) => [added, ...prev]);
       addToast({
         type: 'success',
-        title: 'Invitation Sent',
-        message: `Invited ${inviteEmail} as ${inviteRole.toUpperCase()}`,
+        title: 'Invitation Issued',
+        message: data.inviteUrl
+          ? `Share invite link: ${data.inviteUrl}`
+          : `Invited ${inviteEmail} as ${inviteRole.toUpperCase()}`,
       });
       setInviteEmail('');
       setInviteName('');

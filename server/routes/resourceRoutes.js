@@ -1,56 +1,71 @@
 import express from 'express';
 import { nanoid } from 'nanoid';
 import { resourceRepo } from '../repositories/resourceRepo.js';
-import { authenticateToken, requireRoles } from '../middleware/auth.js';
+import { authenticateToken } from '../middleware/auth.js';
+import { requirePermission, scopeFilter, canAccess } from '../auth/rbac.js';
 import { toPublicResource } from '../serializers/resource.js';
+import { hasPermission } from '../../shared/permissions.ts';
 
 const router = express.Router();
 
-const isAuthorRole = (role) => ['admin', 'trainer', 'teacher', 'school_admin', 'district_admin'].includes(role);
-
-// GET /api/resources (Row-level RBAC + answer key serialization)
-router.get('/', authenticateToken, async (req, res) => {
-  const includeAnswerKey = isAuthorRole(req.user.role);
-  const filter = req.user.role === 'learner' || req.user.role === 'student' ? { status: 'published' } : {};
+// GET /api/resources (Permission: content.read + tenant/row-level scoping + answer key stripping)
+router.get('/', authenticateToken, requirePermission('content.read'), async (req, res) => {
+  const includeAnswerKey = hasPermission(req.user.role, 'content.create');
+  const filter = scopeFilter(req.scope, 'resource');
   const list = await resourceRepo.findAll(filter);
   return res.json(list.map((r) => toPublicResource(r, { includeAnswerKey })));
 });
 
 // GET /api/resources/:id
-router.get('/:id', authenticateToken, async (req, res) => {
+router.get('/:id', authenticateToken, requirePermission('content.read'), async (req, res) => {
   const item = await resourceRepo.findById(req.params.id);
   if (!item) return res.status(404).json({ error: 'Resource not found' });
 
-  if ((req.user.role === 'learner' || req.user.role === 'student') && item.status !== 'published') {
-    return res.status(403).json({ error: 'Forbidden: Draft resources are not accessible to learners' });
+  if (!canAccess(req.scope, item, 'resource')) {
+    return res.status(403).json({
+      error: 'Forbidden: Resource is draft or outside your organization/school scope',
+    });
   }
 
-  const includeAnswerKey = isAuthorRole(req.user.role);
+  const includeAnswerKey = hasPermission(req.user.role, 'content.create');
   return res.json(toPublicResource(item, { includeAnswerKey }));
 });
 
-// POST /api/resources (RBAC: Admin & Trainer only)
-router.post('/', authenticateToken, requireRoles('admin', 'trainer', 'teacher'), async (req, res) => {
+// POST /api/resources (Permission: content.create)
+router.post('/', authenticateToken, requirePermission('content.create'), async (req, res) => {
   const created = await resourceRepo.create({
     ...req.body,
     id: `res_${nanoid(8)}`,
     ownerId: req.user.id,
     ownerName: req.user.name,
+    orgId: req.scope.orgId,
+    organizationId: req.scope.orgId,
+    schoolId: req.scope.schoolIds?.[0] || req.body.schoolId,
+    districtId: req.scope.districtId || req.body.districtId,
+    visibility: req.body.visibility || (req.scope.track === 'education' ? 'private' : 'org'),
   });
   return res.status(201).json(created);
 });
 
-// PUT /api/resources/:id (RBAC: Admin & Trainer only)
-router.put('/:id', authenticateToken, requireRoles('admin', 'trainer', 'teacher'), async (req, res) => {
+// PUT /api/resources/:id (Permission: content.edit + ownership/tenant scope)
+router.put('/:id', authenticateToken, requirePermission('content.edit'), async (req, res) => {
+  const existing = await resourceRepo.findById(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Resource not found' });
+  if (!canAccess(req.scope, existing, 'resource')) {
+    return res.status(403).json({ error: 'Forbidden: Cannot edit resource outside your scope' });
+  }
   const updated = await resourceRepo.updateById(req.params.id, req.body);
-  if (!updated) return res.status(404).json({ error: 'Resource not found' });
   return res.json(updated);
 });
 
-// DELETE /api/resources/:id (RBAC: Admin & Trainer only)
-router.delete('/:id', authenticateToken, requireRoles('admin', 'trainer', 'teacher'), async (req, res) => {
-  const deleted = await resourceRepo.deleteById(req.params.id);
-  if (!deleted) return res.status(404).json({ error: 'Resource not found' });
+// DELETE /api/resources/:id (Permission: content.delete + ownership/tenant scope)
+router.delete('/:id', authenticateToken, requirePermission('content.delete'), async (req, res) => {
+  const existing = await resourceRepo.findById(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Resource not found' });
+  if (!canAccess(req.scope, existing, 'resource')) {
+    return res.status(403).json({ error: 'Forbidden: Cannot delete resource outside your scope' });
+  }
+  await resourceRepo.deleteById(req.params.id);
   return res.json({ success: true, message: 'Resource deleted' });
 });
 

@@ -4,7 +4,10 @@ import bcrypt from 'bcryptjs';
 import { userRepo } from '../repositories/userRepo.js';
 import { refreshTokenRepo } from '../repositories/refreshTokenRepo.js';
 import { auditRepo } from '../repositories/auditRepo.js';
-import { authenticateToken, requireRoles, generateToken } from '../middleware/auth.js';
+import { inviteRepo } from '../repositories/inviteRepo.js';
+import { organizationRepo } from '../repositories/organizationRepo.js';
+import { authenticateToken, generateToken } from '../middleware/auth.js';
+import { requirePermission, scopeFilter, canAccess } from '../auth/rbac.js';
 import { ROLE_PORTAL, ALL_ROLES } from '../../shared/roles.ts';
 import { ROLE_PERMISSIONS } from '../../shared/permissions.ts';
 
@@ -52,10 +55,17 @@ const sanitizeUser = (u) => ({
   id: u.id,
   name: u.name,
   email: u.email,
+  username: u.username,
   role: u.role,
   avatar: u.avatar,
-  organizationId: u.organizationId,
+  orgId: u.orgId || u.organizationId || 'org_acme',
+  organizationId: u.organizationId || u.orgId || 'org_acme',
   organizationName: u.organizationName,
+  schoolIds: u.schoolIds || [],
+  districtId: u.districtId || null,
+  gradeLevel: u.gradeLevel,
+  isMinor: Boolean(u.isMinor),
+  authProvider: u.authProvider || 'local',
   department: u.department,
   jobTitle: u.jobTitle,
   status: u.status || 'Active',
@@ -210,33 +220,38 @@ router.post('/logout', async (req, res) => {
  * GET /api/auth/me
  */
 router.get('/me', authenticateToken, async (req, res) => {
-  const user = (await userRepo.findByIdSafe(req.user.id)) || req.user;
+  const safeUser = sanitizeUser(req.user);
   return res.json({
     authenticated: true,
-    user: sanitizeUser(user),
-    permissions: ROLE_PERMISSIONS[user.role] || [],
-    rolePortal: ROLE_PORTAL[user.role] || '/learn',
+    user: safeUser,
+    permissions: req.permissions || ROLE_PERMISSIONS[safeUser.role] || [],
+    scope: req.scope || null,
+    rolePortal: ROLE_PORTAL[safeUser.role] || '/learn',
   });
 });
 
 /**
- * GET /api/auth/users (Admin & Manager only)
+ * GET /api/auth/users (Permission: org.users.read + tenant scope filter)
  */
-router.get('/users', authenticateToken, requireRoles('admin', 'manager'), async (req, res) => {
-  const users = await userRepo.findAllSafe();
+router.get('/users', authenticateToken, requirePermission('org.users.read'), async (req, res) => {
+  const filter = scopeFilter(req.scope, 'user');
+  const users = await userRepo.findAllSafe(filter);
   return res.json(users.map(sanitizeUser));
 });
 
 /**
- * POST /api/auth/invite (Admin ONLY)
+ * POST /api/auth/invite (Permission: org.users.invite — creates secure time-limited Invite token)
  */
-router.post('/invite', authenticateToken, requireRoles('admin'), async (req, res) => {
-  const { name, email, role = 'learner', department = 'Engineering', jobTitle = 'Team Member' } = req.body;
-  if (!email) return res.status(400).json({ error: 'Corporate email is required' });
+router.post('/invite', authenticateToken, requirePermission('org.users.invite'), async (req, res) => {
+  const { name, email, role = 'learner', department = 'Engineering', jobTitle = 'Team Member', schoolId } = req.body;
+  if (!email) return res.status(400).json({ error: 'Work or school email is required' });
 
   const normalizedEmail = String(email).trim().toLowerCase();
   if (!ALL_ROLES.includes(role)) {
     return res.status(400).json({ error: 'Invalid role specified' });
+  }
+  if (req.user.role === 'school_admin' && ['admin', 'district_admin'].includes(role)) {
+    return res.status(403).json({ error: 'Forbidden: School admins cannot invite district or platform admins' });
   }
 
   const existing = await userRepo.findByIdentifier(normalizedEmail);
@@ -244,36 +259,49 @@ router.post('/invite', authenticateToken, requireRoles('admin'), async (req, res
     return res.status(409).json({ error: 'User with this email already exists' });
   }
 
-  const invitedUser = await userRepo.create({
-    id: 'usr_' + crypto.randomBytes(4).toString('hex'),
-    name: name || normalizedEmail.split('@')[0].replace('.', ' '),
+  const rawToken = `inv_${crypto.randomBytes(24).toString('hex')}`;
+  const targetSchoolId = schoolId || req.scope.schoolIds?.[0] || null;
+  const targetOrgId = targetSchoolId || req.scope.orgId || 'org_acme';
+
+  const invite = await inviteRepo.create({
+    id: `inv_${crypto.randomBytes(4).toString('hex')}`,
+    tokenHash: hashToken(rawToken),
     email: normalizedEmail,
-    password: 'Welcome@123', // Hashed automatically by UserSchema pre('save')
+    name: name || normalizedEmail.split('@')[0].replace('.', ' '),
     role,
-    organizationId: req.user.organizationId || 'org_acme',
+    orgId: targetOrgId,
     organizationName: req.user.organizationName || 'Acme Technologies Inc.',
+    schoolId: targetSchoolId,
+    districtId: req.scope.districtId || null,
     department,
     jobTitle,
-    status: 'Pending Invite',
-    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
+    invitedById: req.user.id,
+    status: 'pending',
+    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
   });
 
   await auditRepo.record({
     event: 'Member Invited',
-    details: `Admin ${req.user.email} invited ${invitedUser.email} as [${role}] in ${department}`,
+    details: `${req.user.email} issued [${role}] invite for ${normalizedEmail}`,
     actor: req.user.email,
-    actorRole: 'admin',
+    actorRole: req.user.role,
     status: 'success',
     ip: req.ip || 'unknown',
   });
 
-  return res.status(201).json({ success: true, user: sanitizeUser(invitedUser) });
+  const { tokenHash: _omit, ...safeInvite } = invite;
+  return res.status(201).json({
+    success: true,
+    invite: safeInvite,
+    rawToken,
+    inviteUrl: `/invite/${rawToken}`,
+  });
 });
 
 /**
- * PATCH /api/auth/users/:id/role (Admin ONLY)
+ * PATCH /api/auth/users/:id/role (Permission: org.users.role + tenant scope check)
  */
-router.patch('/users/:id/role', authenticateToken, requireRoles('admin'), async (req, res) => {
+router.patch('/users/:id/role', authenticateToken, requirePermission('org.users.role'), async (req, res) => {
   const { newRole } = req.body;
   if (!ALL_ROLES.includes(newRole)) {
     return res.status(400).json({
@@ -282,17 +310,24 @@ router.patch('/users/:id/role', authenticateToken, requireRoles('admin'), async 
     });
   }
 
+  if (req.user.role === 'school_admin' && ['admin', 'district_admin'].includes(newRole)) {
+    return res.status(403).json({ error: 'Forbidden: Insufficient privilege to assign admin/district role' });
+  }
+
   const existing = await userRepo.findByIdSafe(req.params.id);
   if (!existing) {
     return res.status(404).json({ error: 'User not found' });
+  }
+  if (!canAccess(req.scope, existing, 'user')) {
+    return res.status(403).json({ error: 'Forbidden: User belongs to another tenant or school' });
   }
 
   const updated = await userRepo.updateRole(req.params.id, newRole);
   await auditRepo.record({
     event: 'Role Elevation / Update',
-    details: `Admin ${req.user.email} changed ${existing.email} role from [${existing.role}] to [${newRole}]`,
+    details: `${req.user.email} changed ${existing.email || existing.username} role from [${existing.role}] to [${newRole}]`,
     actor: req.user.email,
-    actorRole: 'admin',
+    actorRole: req.user.role,
     status: 'success',
     ip: req.ip || 'unknown',
   });
@@ -306,40 +341,127 @@ router.patch('/users/:id/role', authenticateToken, requireRoles('admin'), async 
 
 /**
  * POST /api/auth/register
- * Public signup strictly creates 'learner' (privilege escalation blocked).
+ * Self-serve signup: allows 'learner', 'teacher' (free), or 'student' ONLY.
+ * Privileged roles ('admin', 'school_admin', 'district_admin', 'manager', 'trainer') cannot be self-assigned.
  */
 router.post('/register', async (req, res) => {
-  const { name, email, password, organizationName, department } = req.body;
+  const {
+    name,
+    email,
+    username,
+    password,
+    role = 'learner',
+    organizationName,
+    department,
+    schoolId,
+    schoolName,
+    gradeLevel,
+    isMinor = false,
+  } = req.body;
 
-  if (!email || !password || String(password).length < 8) {
-    return res.status(400).json({ error: 'Valid email and password (min 8 characters) are required' });
+  const requestedRole = String(role || 'learner').trim();
+  if (!['learner', 'teacher', 'student'].includes(requestedRole)) {
+    return res.status(403).json({
+      error: 'Forbidden: Institutional or privileged roles require an invitation or admin approval',
+    });
   }
 
-  const normalizedEmail = String(email).trim().toLowerCase();
-  const existing = await userRepo.findByIdentifier(normalizedEmail);
-  if (existing) {
-    return res.status(409).json({ error: 'An account with this email already exists' });
+  const minPwLen = requestedRole === 'student' && isMinor ? 6 : 8;
+  if (!password || String(password).length < minPwLen) {
+    return res.status(400).json({ error: `Password (min ${minPwLen} characters) is required` });
+  }
+  if (!email && !(requestedRole === 'student' && username)) {
+    return res.status(400).json({ error: 'Valid email is required' });
+  }
+
+  const normalizedEmail = email ? String(email).trim().toLowerCase() : undefined;
+  const normalizedUsername = username ? String(username).trim().toLowerCase() : undefined;
+
+  if (normalizedEmail) {
+    const existing = await userRepo.findByIdentifier(normalizedEmail);
+    if (existing) {
+      return res.status(409).json({ error: 'An account with this email already exists' });
+    }
+  }
+  if (normalizedUsername) {
+    const existingUser = await userRepo.findByUsername(normalizedUsername);
+    if (existingUser) {
+      return res.status(409).json({ error: 'This username is already taken' });
+    }
+  }
+
+  let resolvedOrgId = 'org_acme';
+  let resolvedOrgName = organizationName || 'Acme Technologies Inc.';
+  let resolvedSchoolIds = [];
+  let resolvedDistrictId = undefined;
+
+  if (requestedRole === 'teacher') {
+    let schoolDoc = schoolId ? await organizationRepo.findById(schoolId) : null;
+    if (!schoolDoc && schoolName && String(schoolName).trim()) {
+      schoolDoc = await organizationRepo.create({
+        id: `org_sch_${crypto.randomBytes(4).toString('hex')}`,
+        name: String(schoolName).trim(),
+        type: 'school',
+        plan: 'free',
+      });
+    }
+    if (!schoolDoc) {
+      resolvedOrgId = `org_sch_ind_${crypto.randomBytes(4).toString('hex')}`;
+      resolvedOrgName = String(schoolName || organizationName || 'Independent Educator').trim();
+      await organizationRepo.create({
+        id: resolvedOrgId,
+        name: resolvedOrgName,
+        type: 'school',
+        plan: 'free',
+      });
+      resolvedSchoolIds = [resolvedOrgId];
+    } else {
+      resolvedOrgId = schoolDoc.id;
+      resolvedOrgName = schoolDoc.name;
+      resolvedSchoolIds = [schoolDoc.id];
+      resolvedDistrictId = schoolDoc.parentOrgId || undefined;
+    }
+  } else if (requestedRole === 'student') {
+    resolvedOrgId = schoolId || 'org_oakridge_high';
+    resolvedOrgName = schoolName || organizationName || 'Oakridge High School';
+    resolvedSchoolIds = [resolvedOrgId];
   }
 
   const newUser = await userRepo.create({
     id: 'usr_' + crypto.randomBytes(4).toString('hex'),
-    name: String(name || 'Enterprise Learner').slice(0, 80),
+    name: String(name || normalizedUsername || 'Quizbee User').slice(0, 80),
     email: normalizedEmail,
+    username: normalizedUsername,
     password: String(password),
-    role: 'learner',
-    organizationName: organizationName || 'Acme Technologies Inc.',
-    organizationId: 'org_acme',
-    department: department || 'Engineering',
-    jobTitle: 'Team Member',
+    role: requestedRole,
+    orgId: resolvedOrgId,
+    organizationId: resolvedOrgId,
+    organizationName: resolvedOrgName,
+    schoolIds: resolvedSchoolIds,
+    districtId: resolvedDistrictId,
+    gradeLevel,
+    isMinor: Boolean(isMinor),
+    department:
+      requestedRole === 'teacher'
+        ? 'Faculty'
+        : requestedRole === 'student'
+        ? 'Student'
+        : department || 'Engineering',
+    jobTitle:
+      requestedRole === 'teacher'
+        ? 'Educator'
+        : requestedRole === 'student'
+        ? 'Student'
+        : 'Team Member',
     status: 'Active',
     avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
   });
 
   await auditRepo.record({
     event: 'User Registered',
-    details: `New learner account created: ${newUser.email}`,
-    actor: newUser.email,
-    actorRole: 'learner',
+    details: `New [${requestedRole}] account created: ${newUser.email || newUser.username}`,
+    actor: newUser.email || newUser.username,
+    actorRole: requestedRole,
     status: 'success',
     ip: req.ip || 'unknown',
   });

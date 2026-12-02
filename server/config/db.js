@@ -11,8 +11,21 @@ import { Session } from '../models/Session.js';
 import { Report } from '../models/Report.js';
 import { Assignment } from '../models/Assignment.js';
 import { AuditEvent } from '../models/AuditEvent.js';
+import { Organization } from '../models/Organization.js';
+import { Class } from '../models/Class.js';
+import { Standard } from '../models/Standard.js';
+import { StudentProfile } from '../models/StudentProfile.js';
+import { AccommodationProfile } from '../models/AccommodationProfile.js';
+import { runMigrateV2 } from '../scripts/migrate-v2.js';
 import {
   SEED_USERS,
+  SEED_EDU_USERS,
+  SEED_ORGANIZATIONS,
+  SEED_CLASSES,
+  SEED_EDU_RESOURCES,
+  SEED_STANDARDS,
+  SEED_STUDENT_PROFILES,
+  SEED_ACCOMMODATION_PROFILES,
   SEED_RESOURCES,
   SEED_COURSES,
   SEED_GROUPS,
@@ -102,16 +115,21 @@ async function upsertSeed(Model, docs, keyField = 'id') {
 }
 
 export async function seedDatabaseIdempotent() {
-  const preparedUsers = SEED_USERS.map((u) => {
+  const preparedUsers = [...SEED_USERS, ...SEED_EDU_USERS].map((u) => {
     const copy = { ...u };
     delete copy.password;
     return copy;
   });
 
+  await upsertSeed(Organization, SEED_ORGANIZATIONS, 'id');
   await upsertSeed(User, preparedUsers, 'id');
-  await upsertSeed(Resource, SEED_RESOURCES, 'id');
+  await upsertSeed(Resource, [...SEED_RESOURCES, ...SEED_EDU_RESOURCES], 'id');
   await upsertSeed(Course, SEED_COURSES, 'id');
   await upsertSeed(Group, SEED_GROUPS, 'id');
+  await upsertSeed(Class, SEED_CLASSES, 'id');
+  await upsertSeed(Standard, SEED_STANDARDS, 'id');
+  await upsertSeed(StudentProfile, SEED_STUDENT_PROFILES, 'id');
+  await upsertSeed(AccommodationProfile, SEED_ACCOMMODATION_PROFILES, 'id');
   await upsertSeed(Session, Object.values(SEED_SESSIONS), 'joinCode');
   await upsertSeed(Report, SEED_REPORTS, 'id');
   await upsertSeed(Assignment, SEED_ASSIGNMENTS, 'id');
@@ -131,6 +149,7 @@ export async function seedDatabaseIdempotent() {
     ],
     'id'
   );
+  await runMigrateV2();
 }
 
 export async function bootstrapProductionAdmin() {

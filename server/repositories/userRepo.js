@@ -9,8 +9,20 @@ export const userRepo = {
     const idClean = String(identifier || '').trim().toLowerCase();
     if (!idClean) return null;
     return User.findOne({
-      $or: [{ email: idClean }, { alternateEmail: idClean }, { loginId: idClean }, { id: idClean }],
+      $or: [
+        { email: idClean },
+        { alternateEmail: idClean },
+        { loginId: idClean },
+        { username: idClean },
+        { id: idClean },
+      ],
     });
+  },
+
+  async findByUsername(username) {
+    const clean = String(username || '').trim().toLowerCase();
+    if (!clean) return null;
+    return User.findOne({ username: clean }).lean();
   },
 
   async findById(id) {

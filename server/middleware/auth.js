@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
-import { auditRepo } from '../repositories/auditRepo.js';
-import { hasPermission } from '../../shared/permissions.ts';
+import { userRepo } from '../repositories/userRepo.js';
+import { requirePermission, requireRoles, resolveScope, getUserPermissions } from '../auth/rbac.js';
 
 const getJwtSecret = () => {
   if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
@@ -15,9 +15,10 @@ export const verifyTokenValue = (token) => {
 };
 
 /**
- * Middleware: Verify Bearer JWT token from Authorization header
+ * Middleware: Verify Bearer JWT token AND resolve authoritative DB user, scope, and permissions.
+ * Permissions are ALWAYS computed on the server, never trusted from the JWT payload.
  */
-export const authenticateToken = (req, res, next) => {
+export const authenticateToken = async (req, res, next) => {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
 
@@ -28,96 +29,48 @@ export const authenticateToken = (req, res, next) => {
     });
   }
 
+  let decoded;
   try {
-    const decoded = verifyTokenValue(token);
-    if (decoded.type === 'player') {
-      return res.status(401).json({
-        error: 'Invalid Token Type',
-        message: 'Player tokens cannot access authenticated user endpoints.',
-      });
-    }
-    req.user = decoded;
-    next();
+    decoded = verifyTokenValue(token);
   } catch {
     return res.status(401).json({
       error: 'Invalid or Expired Token',
       message: 'Your authentication session has expired or is invalid. Please sign in again.',
     });
   }
-};
 
-/**
- * Middleware: Require one or more specific roles (RBAC)
- */
-export const requireRoles = (...allowedRoles) => {
-  return (req, res, next) => {
-    if (!req.user) {
-      return res.status(401).json({
-        error: 'Unauthorized',
-        message: 'Authentication is required before checking role permissions.',
-      });
-    }
+  if (decoded.type === 'player') {
+    return res.status(401).json({
+      error: 'Invalid Token Type',
+      message: 'Player tokens cannot access authenticated user endpoints.',
+    });
+  }
 
-    const userRole = req.user.role;
-    if (!allowedRoles.includes(userRole)) {
-      auditRepo
-        .record({
-          event: 'RBAC Access Denied',
-          details: `${req.user.email} (${userRole}) blocked from ${req.method} ${req.originalUrl}`,
-          actor: req.user.email,
-          actorRole: userRole,
-          status: 'warning',
-          ip: req.ip || 'unknown',
-        })
-        .catch(() => {});
+  const dbUser = await userRepo.findByIdSafe(decoded.id);
+  if (!dbUser) {
+    return res.status(401).json({
+      error: 'Account Not Found',
+      message: 'User account no longer exists. Please sign in again.',
+    });
+  }
+  if (dbUser.status === 'Suspended') {
+    return res.status(403).json({
+      error: 'Account Suspended',
+      message: 'Your workspace account has been suspended.',
+    });
+  }
 
-      return res.status(403).json({
-        error: 'Access Denied: Insufficient Role Permissions',
-        message: `Your account role (${userRole}) is not authorized to access this resource.`,
-        currentRole: userRole,
-        requiredRoles: allowedRoles,
-      });
-    }
-
-    next();
+  req.user = {
+    ...dbUser,
+    orgId: dbUser.orgId || dbUser.organizationId || 'org_acme',
+    organizationId: dbUser.organizationId || dbUser.orgId || 'org_acme',
   };
+  req.permissions = getUserPermissions(dbUser);
+  req.scope = await resolveScope(dbUser);
+  next();
 };
 
-/**
- * Middleware: Require one or more permissions from shared/permissions.ts
- */
-export const requirePermission = (...requiredPermissions) => {
-  return (req, res, next) => {
-    if (!req.user) {
-      return res.status(401).json({
-        error: 'Unauthorized',
-        message: 'Authentication is required.',
-      });
-    }
-
-    const allowed = requiredPermissions.every((perm) => hasPermission(req.user.role, perm));
-    if (!allowed) {
-      auditRepo
-        .record({
-          event: 'Permission Denied',
-          details: `${req.user.email} (${req.user.role}) missing [${requiredPermissions.join(', ')}] for ${req.originalUrl}`,
-          actor: req.user.email,
-          actorRole: req.user.role,
-          status: 'warning',
-          ip: req.ip || 'unknown',
-        })
-        .catch(() => {});
-
-      return res.status(403).json({
-        error: 'Access Denied: Insufficient Permissions',
-        requiredPermissions,
-        currentRole: req.user.role,
-      });
-    }
-
-    next();
-  };
-};
+export { requireRoles, requirePermission };
 
 /**
  * Generate short-lived (15m) access JWT token
@@ -129,9 +82,8 @@ export const generateToken = (user) => {
       email: user.email,
       role: user.role,
       name: user.name,
-      organizationId: user.organizationId || 'org_acme',
-      organizationName: user.organizationName || 'Acme Technologies Inc.',
-      department: user.department || 'People & L&D',
+      orgId: user.orgId || user.organizationId || 'org_acme',
+      organizationId: user.organizationId || user.orgId || 'org_acme',
     },
     getJwtSecret(),
     { expiresIn: '15m' }

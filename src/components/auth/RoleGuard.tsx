@@ -2,6 +2,7 @@ import React from 'react';
 import { Outlet } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { UserRole } from '../../types';
+import { hasPermission, type Permission } from '../../../shared/permissions';
 import { AccessDeniedPage } from '../../pages/auth/AccessDeniedPage';
 
 interface RoleGuardProps {
@@ -26,6 +27,30 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({ allowedRoles, children }) 
 
   if (!allowedRoles.includes(currentUser.role)) {
     return <AccessDeniedPage requiredRoles={allowedRoles} currentRole={currentUser.role} />;
+  }
+
+  return children ? <>{children}</> : <Outlet />;
+};
+
+interface RequirePermissionProps {
+  permission: Permission | Permission[];
+  children?: React.ReactNode;
+}
+
+export const RequirePermission: React.FC<RequirePermissionProps> = ({ permission, children }) => {
+  const { currentUser, isLoadingAuth } = useQuizbee();
+
+  if (isLoadingAuth) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#FFF8F4] text-[#3D172D]">
+        <div className="w-8 h-8 border-4 border-[#FF319F] border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  const required = Array.isArray(permission) ? permission : [permission];
+  if (!currentUser || !required.every((perm) => hasPermission(currentUser.role, perm))) {
+    return <AccessDeniedPage requiredRoles={[]} currentRole={currentUser?.role || 'learner'} />;
   }
 
   return children ? <>{children}</> : <Outlet />;

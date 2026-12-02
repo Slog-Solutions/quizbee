@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Logo } from '../../components/common/Logo';
 import { useQuizbee } from '../../context/QuizbeeContext';
-import { DEMO_ACCOUNTS } from '../../data/mockData';
+import { DEMO_ACCOUNTS, EDUCATION_DEMO_ACCOUNTS } from '../../data/mockData';
 import {
   ArrowRight,
   Lock,
@@ -54,7 +54,10 @@ export const LoginPage: React.FC = () => {
     await performLogin(loginId, password);
   };
 
-  const handleFillAccount = (account: (typeof DEMO_ACCOUNTS)[number], autoSubmit: boolean) => {
+  const handleFillAccount = (
+    account: { email: string; password: string },
+    autoSubmit: boolean
+  ) => {
     setLoginId(account.email);
     setPassword(account.password);
     setErrorMessage(null);
@@ -164,7 +167,7 @@ export const LoginPage: React.FC = () => {
             >
               <span className="flex items-center gap-2">
                 <KeyRound className="w-3.5 h-3.5 text-[#FF319F]" />
-                <span>Demo Credentials (All 4 Roles)</span>
+                <span>Demo Credentials (All 8 Roles)</span>
               </span>
               <ChevronDown
                 className={`w-4 h-4 text-[#756873] transition-transform ${
@@ -174,45 +177,94 @@ export const LoginPage: React.FC = () => {
             </button>
 
             {showDemoDrawer && (
-              <div className="p-3 rounded-2xl bg-[#FFF8F4] border border-[#E8DDE4] space-y-2">
-                {DEMO_ACCOUNTS.map((acc) => (
-                  <div
-                    key={acc.role}
-                    className="p-2.5 rounded-xl bg-white border border-[#E8DDE4] flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 mb-0.5">
-                        <span
-                          className={`font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full border text-[9px] ${acc.badgeColor}`}
-                        >
-                          {acc.role}
-                        </span>
-                        <span className="font-bold text-[#3D172D] truncate">{acc.name}</span>
+              <div className="p-3 rounded-2xl bg-[#FFF8F4] border border-[#E8DDE4] space-y-3 max-h-96 overflow-y-auto">
+                <p className="text-[10px] font-black uppercase tracking-wider text-[#756873] px-1">
+                  Corporate Track (Acme Technologies)
+                </p>
+                <div className="space-y-1.5">
+                  {DEMO_ACCOUNTS.map((acc) => (
+                    <div
+                      key={acc.role}
+                      className="p-2.5 rounded-xl bg-white border border-[#E8DDE4] flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 mb-0.5">
+                          <span
+                            className={`font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full border text-[9px] ${acc.badgeColor}`}
+                          >
+                            {acc.role}
+                          </span>
+                          <span className="font-bold text-[#3D172D] truncate">{acc.name}</span>
+                        </div>
+                        <p className="font-mono text-[10px] text-[#756873] truncate">
+                          {acc.email} • <span className="text-[#3D172D] font-bold">{acc.password}</span>
+                        </p>
                       </div>
-                      <p className="font-mono text-[10px] text-[#756873] truncate">
-                        {acc.email} • <span className="text-[#3D172D] font-bold">{acc.password}</span>
-                      </p>
-                    </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleFillAccount(acc, false)}
-                        className="px-2 py-1 rounded-lg border border-[#E8DDE4] text-[10px] font-bold text-[#756873] hover:text-[#3D172D] hover:border-[#FF319F] cursor-pointer"
-                      >
-                        Fill
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isLoading}
-                        onClick={() => handleFillAccount(acc, true)}
-                        className="px-2.5 py-1 rounded-lg bg-[#3D172D] text-white text-[10px] font-bold hover:bg-[#FF319F] hover:text-[#3D172D] transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        Sign In
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleFillAccount(acc, false)}
+                          className="px-2 py-1 rounded-lg border border-[#E8DDE4] text-[10px] font-bold text-[#756873] hover:text-[#3D172D] hover:border-[#FF319F] cursor-pointer"
+                        >
+                          Fill
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isLoading}
+                          onClick={() => handleFillAccount(acc, true)}
+                          className="px-2.5 py-1 rounded-lg bg-[#3D172D] text-white text-[10px] font-bold hover:bg-[#FF319F] hover:text-[#3D172D] transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          Sign In
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
+
+                <p className="text-[10px] font-black uppercase tracking-wider text-[#756873] px-1 pt-1">
+                  K-12 Education Track (Oakridge Unified)
+                </p>
+                <div className="space-y-1.5">
+                  {EDUCATION_DEMO_ACCOUNTS.map((acc) => (
+                    <div
+                      key={acc.role}
+                      className="p-2.5 rounded-xl bg-white border border-[#E8DDE4] flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 mb-0.5">
+                          <span
+                            className={`font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full border text-[9px] ${acc.badgeColor}`}
+                          >
+                            {acc.role}
+                          </span>
+                          <span className="font-bold text-[#3D172D] truncate">{acc.name}</span>
+                        </div>
+                        <p className="font-mono text-[10px] text-[#756873] truncate">
+                          {acc.email} • <span className="text-[#3D172D] font-bold">{acc.password}</span>
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleFillAccount(acc, false)}
+                          className="px-2 py-1 rounded-lg border border-[#E8DDE4] text-[10px] font-bold text-[#756873] hover:text-[#3D172D] hover:border-[#FF319F] cursor-pointer"
+                        >
+                          Fill
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isLoading}
+                          onClick={() => handleFillAccount(acc, true)}
+                          className="px-2.5 py-1 rounded-lg bg-[#3D172D] text-white text-[10px] font-bold hover:bg-[#FF319F] hover:text-[#3D172D] transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          Sign In
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>

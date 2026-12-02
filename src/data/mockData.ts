@@ -55,6 +55,49 @@ export const DEMO_ACCOUNTS = [
   },
 ];
 
+export const EDUCATION_DEMO_ACCOUNTS = [
+  {
+    role: 'teacher' as const,
+    loginId: 'teacher',
+    email: 'teacher@quizbee.com',
+    password: 'Teacher@123',
+    name: 'Sarah Lin',
+    title: 'AP Biology Teacher — Oakridge High',
+    portalPath: '/teacher',
+    badgeColor: 'border-emerald-500 bg-emerald-50 text-emerald-700',
+  },
+  {
+    role: 'student' as const,
+    loginId: 'student',
+    email: 'student@quizbee.com',
+    password: 'Student@123',
+    name: 'Maya Patel',
+    title: 'Grade 10 Student — Oakridge High',
+    portalPath: '/student',
+    badgeColor: 'border-sky-500 bg-sky-50 text-sky-700',
+  },
+  {
+    role: 'school_admin' as const,
+    loginId: 'schooladmin',
+    email: 'schooladmin@quizbee.com',
+    password: 'SchoolAdmin@123',
+    name: 'Jordan Rivera',
+    title: 'Principal — Oakridge High School',
+    portalPath: '/school-admin',
+    badgeColor: 'border-indigo-500 bg-indigo-50 text-indigo-700',
+  },
+  {
+    role: 'district_admin' as const,
+    loginId: 'districtadmin',
+    email: 'districtadmin@quizbee.com',
+    password: 'DistrictAdmin@123',
+    name: 'Dr. Evelyn Vance',
+    title: 'Assistant Superintendent — Oakridge USD',
+    portalPath: '/district-admin',
+    badgeColor: 'border-fuchsia-500 bg-fuchsia-50 text-fuchsia-700',
+  },
+];
+
 export const CURRENT_DEMO_USER: User = {
   id: 'usr_admin_1',
   name: 'Sarah Jenkins',

@@ -6,14 +6,87 @@ export interface User {
   name: string;
   email: string;
   loginId?: string;
+  username?: string;
   avatar: string;
   role: UserRole;
+  orgId?: string;
   organizationId: string;
   organizationName: string;
   organizationType?: OrganizationType;
+  schoolIds?: string[];
+  districtId?: string | null;
+  gradeLevel?: string;
+  isMinor?: boolean;
   department?: string;
   jobTitle?: string;
   permissions?: string[];
+}
+
+export interface Organization {
+  id: string;
+  name: string;
+  type: OrganizationType;
+  parentOrgId?: string | null;
+  plan?: string;
+  domain?: string;
+  city?: string;
+  state?: string;
+}
+
+export interface ClassItem {
+  id: string;
+  name: string;
+  subject: string;
+  gradeLevel: string;
+  ownerId: string;
+  ownerName: string;
+  coTeacherIds: string[];
+  schoolId?: string;
+  districtId?: string;
+  orgId?: string;
+  joinCode: string;
+  color: string;
+  roster: {
+    userId: string;
+    name: string;
+    username?: string;
+    email?: string;
+    joinedAt?: string;
+  }[];
+  source: string;
+  archived: boolean;
+}
+
+export interface StandardItem {
+  id: string;
+  code: string;
+  framework: 'CCSS' | 'NGSS' | 'TEKS' | 'STATE';
+  subject: string;
+  gradeLevel: string;
+  domain: string;
+  description: string;
+}
+
+export interface StudentProfile {
+  id?: string;
+  userId: string;
+  avatar: string;
+  coins: number;
+  xp: number;
+  streakDays: number;
+  unlockedAvatars?: string[];
+}
+
+export interface AccommodationProfile {
+  id?: string;
+  userId: string;
+  dyslexiaFont: boolean;
+  fontScale: number;
+  highContrast: boolean;
+  focusMode: boolean;
+  readAloud: boolean;
+  extraTimeMultiplier: number;
+  reducedOptions: boolean;
 }
 
 export type ResourceType = 'quiz' | 'lesson' | 'presentation' | 'course' | 'roleplay' | 'interactive_video';

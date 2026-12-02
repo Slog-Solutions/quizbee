@@ -15,6 +15,12 @@ import aiRoutes from './routes/aiRoutes.js';
 import auditRoutes from './routes/auditRoutes.js';
 import managerRoutes from './routes/managerRoutes.js';
 import learnerRoutes from './routes/learnerRoutes.js';
+import orgRoutes from './routes/orgRoutes.js';
+import classRoutes from './routes/classRoutes.js';
+import inviteRoutes from './routes/inviteRoutes.js';
+import demoRequestRoutes from './routes/demoRequestRoutes.js';
+import standardRoutes from './routes/standardRoutes.js';
+import studentRoutes from './routes/studentRoutes.js';
 
 export const ALLOWED_ORIGINS = [
   process.env.CLIENT_URL || 'http://localhost:3000',
@@ -98,6 +104,12 @@ export function createApp() {
   app.use('/api/audit', auditRoutes);
   app.use('/api/manager', managerRoutes);
   app.use('/api/learn', learnerRoutes);
+  app.use('/api/orgs', orgRoutes);
+  app.use('/api/classes', classRoutes);
+  app.use('/api/invites', inviteRoutes);
+  app.use('/api/demo-requests', demoRequestRoutes);
+  app.use('/api/standards', standardRoutes);
+  app.use('/api/student', studentRoutes);
 
   app.use('/api', (req, res) => {
     res.status(404).json({

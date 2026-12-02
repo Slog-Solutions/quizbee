@@ -8,11 +8,12 @@ import { gradeQuestionResponse } from '../grading/index.js';
 import { toPublicResource, toPublicParticipant } from '../serializers/resource.js';
 import {
   authenticateToken,
-  requireRoles,
   generatePlayerToken,
   verifyPlayerToken,
   verifyTokenValue,
 } from '../middleware/auth.js';
+import { requirePermission, scopeFilter, canAccess } from '../auth/rbac.js';
+import { hasPermission } from '../../shared/permissions.ts';
 
 const router = express.Router();
 
@@ -33,9 +34,12 @@ const serializeSessionForPublic = (session) => {
   return { ...session, participants: publicParticipants };
 };
 
-// GET /api/sessions (RBAC: Admin, Trainer, Manager, Teacher; hides solo learner self-play sessions)
-router.get('/', authenticateToken, requireRoles('admin', 'trainer', 'manager', 'teacher'), async (req, res) => {
-  const list = await sessionRepo.findAll({ selfPlay: { $ne: true } });
+// GET /api/sessions (Permission: session.read + tenant scope; hides solo learner self-play sessions)
+router.get('/', authenticateToken, requirePermission('session.read'), async (req, res) => {
+  const list = await sessionRepo.findAll({
+    selfPlay: { $ne: true },
+    ...scopeFilter(req.scope, 'session'),
+  });
   return res.json(list);
 });
 
@@ -46,14 +50,14 @@ router.get('/:code', async (req, res) => {
 
   const resource = await resourceRepo.findById(session.resourceId);
 
-  // If caller is authenticated host (admin/trainer/teacher), return full session
+  // If caller is authenticated host (session.host permission), return full session
   const authHeader = req.headers['authorization'];
   const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
   let isHost = false;
   if (bearerToken) {
     try {
       const decoded = verifyTokenValue(bearerToken);
-      if (['admin', 'trainer', 'teacher'].includes(decoded.role)) isHost = true;
+      if (hasPermission(decoded.role, 'session.host')) isHost = true;
     } catch {}
   }
 
@@ -72,9 +76,9 @@ router.get('/:code', async (req, res) => {
   });
 });
 
-// POST /api/sessions (Create session - RBAC: Admin, Trainer, Teacher)
-router.post('/', authenticateToken, requireRoles('admin', 'trainer', 'teacher'), async (req, res) => {
-  const { resourceId, mode, settings, resourceTitle, resourceType } = req.body;
+// POST /api/sessions (Create session - Permission: session.host)
+router.post('/', authenticateToken, requirePermission('session.host'), async (req, res) => {
+  const { resourceId, mode, settings, resourceTitle, resourceType, classId } = req.body;
   const resource = resourceId ? await resourceRepo.findById(resourceId) : null;
   const joinCode = generateJoinCode();
 
@@ -86,6 +90,10 @@ router.post('/', authenticateToken, requireRoles('admin', 'trainer', 'teacher'),
     resourceType: resource?.type || resourceType || 'quiz',
     hostId: req.user.id,
     hostName: req.user.name,
+    orgId: req.scope.orgId,
+    schoolId: req.scope.schoolIds?.[0] || undefined,
+    districtId: req.scope.districtId || undefined,
+    classId: classId || undefined,
     mode: mode || 'live_instructor',
     status: 'waiting',
     currentQuestionIndex: 0,
@@ -154,6 +162,9 @@ router.post('/self-play', authenticateToken, async (req, res) => {
     resourceType: resource.type,
     hostId: req.user.id,
     hostName: req.user.name,
+    orgId: req.scope.orgId,
+    schoolId: req.scope.schoolIds?.[0] || undefined,
+    districtId: req.scope.districtId || undefined,
     mode: 'live_participant',
     selfPlay: true,
     assignmentId: validatedAssignmentId,
@@ -433,11 +444,14 @@ router.post('/:code/answer', async (req, res) => {
   });
 });
 
-// POST /api/sessions/:code/start (RBAC: Admin, Trainer, Teacher)
-router.post('/:code/start', authenticateToken, requireRoles('admin', 'trainer', 'teacher'), async (req, res) => {
+// POST /api/sessions/:code/start (Permission: session.host + tenant scope)
+router.post('/:code/start', authenticateToken, requirePermission('session.host'), async (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
   const session = await sessionRepo.findByCodeOrId(clean);
   if (!session) return res.status(404).json({ error: 'Session not found' });
+  if (!canAccess(req.scope, session, 'session')) {
+    return res.status(403).json({ error: 'Forbidden: Session outside your tenant scope' });
+  }
 
   const updated = await sessionRepo.updateFields(clean, {
     status: 'in_progress',
@@ -449,11 +463,14 @@ router.post('/:code/start', authenticateToken, requireRoles('admin', 'trainer', 
   return res.json({ success: true, session: updated });
 });
 
-// POST /api/sessions/:code/advance (RBAC: Admin, Trainer, Teacher)
-router.post('/:code/advance', authenticateToken, requireRoles('admin', 'trainer', 'teacher'), async (req, res) => {
+// POST /api/sessions/:code/advance (Permission: session.host + tenant scope)
+router.post('/:code/advance', authenticateToken, requirePermission('session.host'), async (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
   const session = await sessionRepo.findByCodeOrId(clean);
   if (!session) return res.status(404).json({ error: 'Session not found' });
+  if (!canAccess(req.scope, session, 'session')) {
+    return res.status(403).json({ error: 'Forbidden: Session outside your tenant scope' });
+  }
 
   const nextIndex = session.status === 'waiting' ? 0 : (session.currentQuestionIndex || 0) + 1;
   const updated = await sessionRepo.updateFields(clean, {
@@ -466,11 +483,14 @@ router.post('/:code/advance', authenticateToken, requireRoles('admin', 'trainer'
   return res.json({ success: true, session: updated });
 });
 
-// POST /api/sessions/:code/reveal (RBAC: Admin, Trainer, Teacher)
-router.post('/:code/reveal', authenticateToken, requireRoles('admin', 'trainer', 'teacher'), async (req, res) => {
+// POST /api/sessions/:code/reveal (Permission: session.host + tenant scope)
+router.post('/:code/reveal', authenticateToken, requirePermission('session.host'), async (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
   const session = await sessionRepo.findByCodeOrId(clean);
   if (!session) return res.status(404).json({ error: 'Session not found' });
+  if (!canAccess(req.scope, session, 'session')) {
+    return res.status(403).json({ error: 'Forbidden: Session outside your tenant scope' });
+  }
 
   const updated = await sessionRepo.updateFields(clean, {
     showQuestionAnswers: !session.showQuestionAnswers,
@@ -478,11 +498,14 @@ router.post('/:code/reveal', authenticateToken, requireRoles('admin', 'trainer',
   return res.json({ success: true, session: updated });
 });
 
-// POST /api/sessions/:code/end (RBAC: Admin, Trainer, Teacher -> builds real Attempt + Report docs)
-router.post('/:code/end', authenticateToken, requireRoles('admin', 'trainer', 'teacher'), async (req, res) => {
+// POST /api/sessions/:code/end (Permission: session.host -> builds real Attempt + Report docs)
+router.post('/:code/end', authenticateToken, requirePermission('session.host'), async (req, res) => {
   const clean = req.params.code.trim().toUpperCase();
   const session = await sessionRepo.findByCodeOrId(clean);
   if (!session) return res.status(404).json({ error: 'Session not found' });
+  if (!canAccess(req.scope, session, 'session')) {
+    return res.status(403).json({ error: 'Forbidden: Session outside your tenant scope' });
+  }
 
   const updated = await sessionRepo.updateFields(clean, {
     status: 'completed',

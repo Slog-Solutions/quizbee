@@ -1,6 +1,7 @@
 import express from 'express';
 import { reportRepo } from '../repositories/reportRepo.js';
-import { authenticateToken, requireRoles } from '../middleware/auth.js';
+import { authenticateToken } from '../middleware/auth.js';
+import { requirePermission, scopeFilter, canAccess } from '../auth/rbac.js';
 
 const router = express.Router();
 
@@ -14,20 +15,27 @@ export const sanitizeCsvCell = (value) => {
   return `"${escaped}"`;
 };
 
-router.get('/', authenticateToken, requireRoles('admin', 'trainer', 'manager', 'teacher', 'school_admin', 'district_admin'), async (req, res) => {
-  const reports = await reportRepo.findAll({ selfPlay: { $ne: true } });
+router.get('/', authenticateToken, requirePermission('report.read'), async (req, res) => {
+  const filter = { selfPlay: { $ne: true }, ...scopeFilter(req.scope, 'report') };
+  const reports = await reportRepo.findAll(filter);
   return res.json(reports);
 });
 
-router.get('/:id', authenticateToken, requireRoles('admin', 'trainer', 'manager', 'teacher', 'school_admin', 'district_admin'), async (req, res) => {
+router.get('/:id', authenticateToken, requirePermission('report.read'), async (req, res) => {
   const report = await reportRepo.findByIdOrSessionId(req.params.id);
   if (!report) return res.status(404).json({ error: 'Report not found' });
+  if (!canAccess(req.scope, report, 'report')) {
+    return res.status(403).json({ error: 'Forbidden: Report belongs to another tenant or school' });
+  }
   return res.json(report);
 });
 
 const exportCsv = async (req, res) => {
   const report = await reportRepo.findByIdOrSessionId(req.params.id);
   if (!report) return res.status(404).send('Report not found');
+  if (!canAccess(req.scope, report, 'report')) {
+    return res.status(403).json({ error: 'Forbidden: Report belongs to another tenant or school' });
+  }
 
   const headers = ['Learner Name', 'Corporate Email', 'Score', 'Accuracy (%)', 'Status', 'Completed Timestamp'];
   const rows = (report.participants || []).map((p) => [
@@ -54,7 +62,7 @@ const exportCsv = async (req, res) => {
   return res.send(csvContent);
 };
 
-router.get('/:id/csv', authenticateToken, requireRoles('admin', 'trainer', 'manager', 'teacher', 'school_admin', 'district_admin'), exportCsv);
-router.get('/csv/:id', authenticateToken, requireRoles('admin', 'trainer', 'manager', 'teacher', 'school_admin', 'district_admin'), exportCsv);
+router.get('/:id/csv', authenticateToken, requirePermission('report.export'), exportCsv);
+router.get('/csv/:id', authenticateToken, requirePermission('report.export'), exportCsv);
 
 export default router;

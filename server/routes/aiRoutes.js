@@ -1,5 +1,6 @@
 import express from 'express';
-import { authenticateToken, requireRoles } from '../middleware/auth.js';
+import { authenticateToken } from '../middleware/auth.js';
+import { requirePermission } from '../auth/rbac.js';
 
 const router = express.Router();
 
@@ -7,9 +8,9 @@ const router = express.Router();
  * POST /api/ai/generate
  * Generates quiz questions, lesson outlines, roleplays, or flashcards
  * from topic, raw text, or document prompt.
- * RBAC: Admin & Trainer only
+ * RBAC: Permission ai.generate (Admin, Trainer, Teacher)
  */
-router.post('/generate', authenticateToken, requireRoles('admin', 'trainer'), async (req, res) => {
+router.post('/generate', authenticateToken, requirePermission('ai.generate'), async (req, res) => {
   const {
     topic = 'Corporate Cybersecurity',
     sourceType = 'topic', // 'topic' | 'document' | 'url' | 'prompt'

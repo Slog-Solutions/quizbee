@@ -1,11 +1,12 @@
 import express from 'express';
-import { authenticateToken, requireRoles } from '../middleware/auth.js';
+import { authenticateToken } from '../middleware/auth.js';
+import { requirePermission } from '../auth/rbac.js';
 import { auditRepo } from '../repositories/auditRepo.js';
 
 const router = express.Router();
 
-// GET /api/audit (RBAC: Admin ONLY)
-router.get('/', authenticateToken, requireRoles('admin', 'district_admin'), async (req, res) => {
+// GET /api/audit (Permission: org.audit.read)
+router.get('/', authenticateToken, requirePermission('org.audit.read'), async (req, res) => {
   const events = await auditRepo.findRecent(100);
   return res.json(events);
 });

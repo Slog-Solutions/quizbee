@@ -24,6 +24,10 @@ const SessionSchema = new mongoose.Schema(
     resourceType: { type: String, default: 'quiz' },
     hostId: { type: String, required: true },
     hostName: { type: String, required: true },
+    orgId: { type: String, default: 'org_acme', index: true },
+    schoolId: { type: String, index: true },
+    districtId: { type: String, index: true },
+    classId: { type: String, index: true },
     mode: {
       type: String,
       enum: ['live_participant', 'live_instructor', 'async_assignment', 'team_challenge', 'test'],

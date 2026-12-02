@@ -11,7 +11,7 @@ const ResultsPage = lazyNamed(() => import('../pages/live/ResultsPage'), 'Result
 export const liveRoutes = (
   <Route element={<LiveLayout />}>
     <Route element={<RequireAuth />}>
-      <Route element={<RequireRole allowedRoles={['admin', 'trainer']} />}>
+      <Route element={<RequireRole allowedRoles={['admin', 'trainer', 'teacher', 'school_admin', 'district_admin']} />}>
         <Route path="/host/:sessionId" element={<HostRoomPage />} />
       </Route>
     </Route>

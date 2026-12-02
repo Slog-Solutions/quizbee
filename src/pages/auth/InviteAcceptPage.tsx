@@ -1,23 +1,36 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Logo } from '../../components/common/Logo';
 import { useAuth } from '../../context/AuthContext';
+import { apiRequest } from '../../utils/api';
+import { ROLE_LABEL, ROLE_PORTAL, type UserRole } from '../../../shared/roles';
 import { AlertCircle, ArrowRight, CheckCircle2, Lock, Mail, User, ShieldCheck } from 'lucide-react';
+
+interface InviteMetadata {
+  valid: boolean;
+  email?: string;
+  name?: string;
+  role?: UserRole;
+  organizationName?: string;
+  department?: string;
+  error?: string;
+}
 
 export const InviteAcceptPage: React.FC = () => {
   const { token } = useParams<{ token: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { register, currentUser, isAuthenticated } = useAuth();
+  const { currentUser, isAuthenticated, applyAuthSession } = useAuth();
 
-  const prefilledEmail = searchParams.get('email') || '';
-  const orgName = searchParams.get('org') || 'Acme Technologies Inc.';
-
+  const [inviteInfo, setInviteInfo] = useState<InviteMetadata | null>(null);
+  const [loadingInvite, setLoadingInvite] = useState(true);
   const [name, setName] = useState('');
-  const [email, setEmail] = useState(prefilledEmail);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const fallbackEmail = searchParams.get('email') || '';
+  const fallbackOrg = searchParams.get('org') || 'Quizbee Workspace';
 
   const maskedToken = token
     ? token.length > 10
@@ -25,28 +38,75 @@ export const InviteAcceptPage: React.FC = () => {
       : token
     : 'INVITE';
 
+  useEffect(() => {
+    if (!token) {
+      setInviteInfo({ valid: false, error: 'Missing invitation token' });
+      setLoadingInvite(false);
+      return;
+    }
+
+    let cancelled = false;
+    apiRequest<InviteMetadata>(`/api/invites/${encodeURIComponent(token)}`)
+      .then(({ ok, data }) => {
+        if (cancelled) return;
+        if (ok && data?.valid) {
+          setInviteInfo(data);
+          if (data.name) setName(data.name);
+        } else {
+          setInviteInfo({
+            valid: false,
+            error: data?.error || 'Invitation token is invalid or expired.',
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setInviteInfo({ valid: false, error: 'Could not validate invitation token.' });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingInvite(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
   const handleAcceptInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!email.trim() || password.length < 8) {
-      setError('Please enter your work email and choose a password (min 8 characters).');
+    if (!token || password.length < 8) {
+      setError('Please choose a password of at least 8 characters.');
       return;
     }
 
     setSubmitting(true);
     try {
-      const result = await register({
-        name: name.trim() || 'Invited Member',
-        email: email.trim(),
-        password,
-        organizationName: orgName,
+      const { ok, data } = await apiRequest<{
+        success?: boolean;
+        token?: string;
+        user?: any;
+        rolePortal?: string;
+        error?: string;
+      }>(`/api/invites/${encodeURIComponent(token)}/accept`, {
+        method: 'POST',
+        body: JSON.stringify({
+          name: name.trim(),
+          password,
+        }),
       });
 
-      if (result.success) {
-        navigate(result.rolePortal || '/learn');
+      if (ok && data?.success && data.token && data.user) {
+        applyAuthSession(data.token, data.user);
+        navigate(data.rolePortal || ROLE_PORTAL[data.user.role as UserRole] || '/learn', {
+          replace: true,
+        });
         return;
       }
-      setError(result.error || 'Could not accept workspace invitation.');
+      setError(data?.error || 'Could not accept workspace invitation.');
+    } catch {
+      setError('Unable to reach server while accepting invite.');
     } finally {
       setSubmitting(false);
     }
@@ -70,18 +130,38 @@ export const InviteAcceptPage: React.FC = () => {
             </span>
             <h1 className="text-2xl font-black text-[#3D172D]">Accept Workspace Invite</h1>
             <p className="text-xs text-[#756873]">
-              You have been invited to collaborate inside <strong className="text-[#3D172D]">{orgName}</strong>.
+              You have been invited to collaborate inside{' '}
+              <strong className="text-[#3D172D]">
+                {inviteInfo?.organizationName || fallbackOrg}
+              </strong>
+              {inviteInfo?.role ? ` as ${ROLE_LABEL[inviteInfo.role] || inviteInfo.role}` : ''}.
             </p>
           </div>
 
-          {isAuthenticated && currentUser ? (
+          {loadingInvite ? (
+            <div className="py-8 text-center text-xs font-bold text-[#756873]">
+              Validating secure invitation token...
+            </div>
+          ) : inviteInfo && !inviteInfo.valid ? (
+            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-3 text-center">
+              <AlertCircle className="w-6 h-6 text-rose-600 mx-auto" />
+              <p className="font-bold">{inviteInfo.error}</p>
+              <Link
+                to="/login"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#3D172D] text-white font-bold"
+              >
+                <span>Go to Sign In</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
+          ) : isAuthenticated && currentUser ? (
             <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-3 text-center">
               <CheckCircle2 className="w-6 h-6 text-emerald-600 mx-auto" />
               <p>
-                Signed in as <strong>{currentUser.email}</strong> ({currentUser.role}).
+                Signed in as <strong>{currentUser.email || currentUser.name}</strong> ({currentUser.role}).
               </p>
               <Link
-                to="/learn"
+                to={ROLE_PORTAL[currentUser.role] || '/learn'}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#3D172D] text-white font-bold"
               >
                 <span>Open My Workspace</span>
@@ -96,6 +176,19 @@ export const InviteAcceptPage: React.FC = () => {
                   <span>{error}</span>
                 </div>
               )}
+
+              <div>
+                <label className="block text-xs font-bold text-[#3D172D] mb-1">Invited Email</label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-[#756873] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    value={inviteInfo?.email || fallbackEmail}
+                    readOnly
+                    className="w-full pl-9 pr-3 py-2.5 text-xs font-semibold rounded-xl border border-[#E8DDE4] bg-[#F5EFF2] text-[#756873]"
+                  />
+                </div>
+              </div>
 
               <div>
                 <label className="block text-xs font-bold text-[#3D172D] mb-1">Full Name</label>
@@ -113,22 +206,7 @@ export const InviteAcceptPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#3D172D] mb-1">Invited Email</label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-[#756873] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="email"
-                    placeholder="name@company.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                    className="w-full pl-9 pr-3 py-2.5 text-xs font-semibold rounded-xl border border-[#E8DDE4]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#3D172D] mb-1">Set Password (min 8 chars)</label>
+                <label className="block text-xs font-bold text-[#3D172D] mb-1">Set Personal Password (min 8 chars)</label>
                 <div className="relative">
                   <Lock className="w-4 h-4 text-[#756873] absolute left-3 top-1/2 -translate-y-1/2" />
                   <input

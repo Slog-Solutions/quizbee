@@ -1,5 +1,6 @@
 import express from 'express';
 import { authenticateToken } from '../middleware/auth.js';
+import { requirePermission, scopeFilter } from '../auth/rbac.js';
 import { assignmentRepo } from '../repositories/assignmentRepo.js';
 import { resourceRepo } from '../repositories/resourceRepo.js';
 import { courseRepo } from '../repositories/courseRepo.js';
@@ -9,13 +10,13 @@ import { toPublicResource } from '../serializers/resource.js';
 const router = express.Router();
 
 // GET /api/learn/dashboard
-router.get('/dashboard', authenticateToken, async (req, res) => {
+router.get('/dashboard', authenticateToken, requirePermission('learn.participate'), async (req, res) => {
   const [allAssignments, publishedResources, courses, myAttempts] = await Promise.all([
     assignmentRepo.findAll({
       $or: [{ assigneeId: req.user.id }, { assigneeEmail: req.user.email }],
     }),
-    resourceRepo.findAll({ status: 'published' }),
-    courseRepo.findAll(),
+    resourceRepo.findAll({ status: 'published', ...scopeFilter(req.scope, 'resource') }),
+    courseRepo.findAll(scopeFilter(req.scope, 'course')),
     attemptRepo.findByUser(req.user.id),
   ]);
 
