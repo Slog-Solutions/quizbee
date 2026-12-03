@@ -327,4 +327,174 @@ export const requireRoles = (...allowedRoles) => {
   };
 };
 
+const CORPORATE_VISIBILITIES = new Set(['private', 'org']);
+const EDUCATION_VISIBILITIES = new Set(['private', 'class', 'school', 'district', 'public', 'verified']);
+const TENANT_PROTECTED_KEYS = [
+  'id',
+  '_id',
+  'ownerId',
+  'ownerName',
+  'orgId',
+  'organizationId',
+  'schoolId',
+  'districtId',
+  'createdAt',
+  'updatedAt',
+];
+
+/**
+ * Strips server-controlled identity/tenant fields from client update payloads.
+ */
+export function stripProtectedTenantFields(body = {}) {
+  const clean = { ...(body || {}) };
+  for (const key of TENANT_PROTECTED_KEYS) {
+    delete clean[key];
+  }
+  return clean;
+}
+
+/**
+ * Derives authoritative orgId/schoolId/districtId/visibility strictly from req.scope
+ * and rejects any client-supplied cross-tenant IDs or unauthorized visibility levels.
+ */
+export function resolveTenantPlacement(scope, body = {}, options = {}) {
+  const {
+    validateVisibility = false,
+    defaultVisibility = undefined,
+    requireSchool = false,
+    requireEducation = false,
+  } = options;
+
+  if (!scope) {
+    return { ok: false, status: 403, error: 'Forbidden: Missing tenant scope' };
+  }
+
+  if (requireEducation && scope.track !== 'education') {
+    return { ok: false, status: 403, error: 'Forbidden: Endpoint requires an education workspace' };
+  }
+
+  const reqSchoolId = body?.schoolId;
+  const reqDistrictId = body?.districtId;
+  const reqOrgId = body?.orgId;
+  const reqOrganizationId = body?.organizationId;
+  const reqVisibility = body?.visibility;
+
+  if (scope.track === 'corporate') {
+    if (reqSchoolId || reqDistrictId) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Forbidden: Corporate workspaces cannot assign school or district IDs',
+      };
+    }
+    if ((reqOrgId && reqOrgId !== scope.orgId) || (reqOrganizationId && reqOrganizationId !== scope.orgId)) {
+      return { ok: false, status: 403, error: 'Forbidden: Organization outside your tenant scope' };
+    }
+    if (validateVisibility && reqVisibility !== undefined && !CORPORATE_VISIBILITIES.has(reqVisibility)) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Forbidden: Visibility level is not permitted in corporate workspaces',
+      };
+    }
+    return {
+      ok: true,
+      orgId: scope.orgId,
+      organizationId: scope.orgId,
+      schoolId: undefined,
+      districtId: undefined,
+      visibility: reqVisibility || defaultVisibility || 'org',
+    };
+  }
+
+  // Education track: derive allowed school/district exclusively from verified DB scope
+  const allowedSchools =
+    scope.role === 'district_admin' ? scope.childSchoolIds || [] : scope.schoolIds || [];
+
+  let resolvedSchoolId;
+  if (reqSchoolId) {
+    if (!allowedSchools.includes(reqSchoolId)) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Forbidden: Target schoolId is outside your tenant scope',
+      };
+    }
+    resolvedSchoolId = reqSchoolId;
+  } else if (scope.role === 'district_admin') {
+    resolvedSchoolId = requireSchool ? allowedSchools[0] || undefined : undefined;
+  } else {
+    resolvedSchoolId = allowedSchools[0] || (requireSchool ? scope.orgId : undefined);
+  }
+
+  if (reqDistrictId && reqDistrictId !== scope.districtId) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Forbidden: Target districtId is outside your tenant scope',
+    };
+  }
+  const resolvedDistrictId = scope.districtId || undefined;
+
+  const allowedOrgIds = new Set(
+    [scope.orgId, scope.districtId, ...allowedSchools].filter(Boolean)
+  );
+  if (
+    (reqOrgId && !allowedOrgIds.has(reqOrgId)) ||
+    (reqOrganizationId && !allowedOrgIds.has(reqOrganizationId))
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Forbidden: Target organization is outside your tenant scope',
+    };
+  }
+
+  if (validateVisibility && reqVisibility !== undefined) {
+    if (!EDUCATION_VISIBILITIES.has(reqVisibility)) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Forbidden: Invalid resource visibility for education workspaces',
+      };
+    }
+    if (reqVisibility === 'school' && !resolvedSchoolId) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Forbidden: School membership is required for school visibility',
+      };
+    }
+    if (reqVisibility === 'district' && !resolvedDistrictId) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Forbidden: District membership is required for district visibility',
+      };
+    }
+    if (
+      reqVisibility === 'verified' &&
+      !['school_admin', 'district_admin', 'admin'].includes(scope.role)
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Forbidden: Only institutional admins can publish verified resources',
+      };
+    }
+  }
+
+  const resolvedOrgId =
+    scope.role === 'district_admin' && resolvedSchoolId ? resolvedSchoolId : scope.orgId;
+
+  return {
+    ok: true,
+    orgId: resolvedOrgId,
+    organizationId: resolvedOrgId,
+    schoolId: resolvedSchoolId,
+    districtId: resolvedDistrictId,
+    visibility: reqVisibility || defaultVisibility || 'private',
+  };
+}
+
 export { CORPORATE_ROLE_SET, EDUCATION_ROLE_SET };

@@ -1,7 +1,7 @@
 import express from 'express';
 import { nanoid } from 'nanoid';
 import { authenticateToken } from '../middleware/auth.js';
-import { requirePermission, scopeFilter } from '../auth/rbac.js';
+import { requirePermission, scopeFilter, canAccess } from '../auth/rbac.js';
 import { userRepo } from '../repositories/userRepo.js';
 import { assignmentRepo } from '../repositories/assignmentRepo.js';
 import { resourceRepo } from '../repositories/resourceRepo.js';
@@ -78,6 +78,9 @@ router.post('/assign', authenticateToken, requirePermission('assignment.assign')
   const resource = await resourceRepo.findById(resourceId);
   if (!resource) {
     return res.status(404).json({ error: 'Selected resource not found' });
+  }
+  if (!canAccess(req.scope, resource, 'resource')) {
+    return res.status(403).json({ error: 'Forbidden: Resource is outside your organization scope' });
   }
 
   const managerDept = req.user.department || 'Engineering';

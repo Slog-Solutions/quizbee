@@ -2,7 +2,13 @@ import express from 'express';
 import { nanoid } from 'nanoid';
 import { resourceRepo } from '../repositories/resourceRepo.js';
 import { authenticateToken } from '../middleware/auth.js';
-import { requirePermission, scopeFilter, canAccess } from '../auth/rbac.js';
+import {
+  requirePermission,
+  scopeFilter,
+  canAccess,
+  resolveTenantPlacement,
+  stripProtectedTenantFields,
+} from '../auth/rbac.js';
 import { toPublicResource } from '../serializers/resource.js';
 import { hasPermission } from '../../shared/permissions.ts';
 
@@ -33,16 +39,25 @@ router.get('/:id', authenticateToken, requirePermission('content.read'), async (
 
 // POST /api/resources (Permission: content.create)
 router.post('/', authenticateToken, requirePermission('content.create'), async (req, res) => {
+  const placement = resolveTenantPlacement(req.scope, req.body, {
+    validateVisibility: true,
+    defaultVisibility: req.scope.track === 'education' ? 'private' : 'org',
+  });
+  if (!placement.ok) {
+    return res.status(placement.status).json({ error: placement.error });
+  }
+
+  const safeBody = stripProtectedTenantFields(req.body);
   const created = await resourceRepo.create({
-    ...req.body,
+    ...safeBody,
     id: `res_${nanoid(8)}`,
     ownerId: req.user.id,
     ownerName: req.user.name,
-    orgId: req.scope.orgId,
-    organizationId: req.scope.orgId,
-    schoolId: req.scope.schoolIds?.[0] || req.body.schoolId,
-    districtId: req.scope.districtId || req.body.districtId,
-    visibility: req.body.visibility || (req.scope.track === 'education' ? 'private' : 'org'),
+    orgId: placement.orgId,
+    organizationId: placement.organizationId,
+    schoolId: placement.schoolId,
+    districtId: placement.districtId,
+    visibility: placement.visibility,
   });
   return res.status(201).json(created);
 });
@@ -54,7 +69,24 @@ router.put('/:id', authenticateToken, requirePermission('content.edit'), async (
   if (!canAccess(req.scope, existing, 'resource')) {
     return res.status(403).json({ error: 'Forbidden: Cannot edit resource outside your scope' });
   }
-  const updated = await resourceRepo.updateById(req.params.id, req.body);
+  if (req.user.role === 'teacher' && existing.ownerId !== req.user.id) {
+    return res.status(403).json({ error: 'Forbidden: Only the resource creator can edit this resource' });
+  }
+
+  const placement = resolveTenantPlacement(req.scope, req.body, {
+    validateVisibility: req.body?.visibility !== undefined,
+    defaultVisibility: existing.visibility,
+  });
+  if (!placement.ok) {
+    return res.status(placement.status).json({ error: placement.error });
+  }
+
+  const safeUpdates = stripProtectedTenantFields(req.body);
+  if (req.body?.visibility !== undefined) {
+    safeUpdates.visibility = placement.visibility;
+  }
+
+  const updated = await resourceRepo.updateById(req.params.id, safeUpdates);
   return res.json(updated);
 });
 
@@ -64,6 +96,9 @@ router.delete('/:id', authenticateToken, requirePermission('content.delete'), as
   if (!existing) return res.status(404).json({ error: 'Resource not found' });
   if (!canAccess(req.scope, existing, 'resource')) {
     return res.status(403).json({ error: 'Forbidden: Cannot delete resource outside your scope' });
+  }
+  if (req.user.role === 'teacher' && existing.ownerId !== req.user.id) {
+    return res.status(403).json({ error: 'Forbidden: Only the resource creator can delete this resource' });
   }
   await resourceRepo.deleteById(req.params.id);
   return res.json({ success: true, message: 'Resource deleted' });

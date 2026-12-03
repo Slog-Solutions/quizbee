@@ -2,7 +2,13 @@ import express from 'express';
 import { nanoid } from 'nanoid';
 import { courseRepo } from '../repositories/courseRepo.js';
 import { authenticateToken } from '../middleware/auth.js';
-import { requirePermission, scopeFilter, canAccess } from '../auth/rbac.js';
+import {
+  requirePermission,
+  scopeFilter,
+  canAccess,
+  resolveTenantPlacement,
+  stripProtectedTenantFields,
+} from '../auth/rbac.js';
 
 const router = express.Router();
 
@@ -21,13 +27,19 @@ router.get('/:id', authenticateToken, requirePermission('course.read'), async (r
 });
 
 router.post('/', authenticateToken, requirePermission('course.manage'), async (req, res) => {
+  const placement = resolveTenantPlacement(req.scope, req.body);
+  if (!placement.ok) {
+    return res.status(placement.status).json({ error: placement.error });
+  }
+
+  const safeBody = stripProtectedTenantFields(req.body);
   const created = await courseRepo.create({
-    ...req.body,
+    ...safeBody,
     id: `course_${nanoid(8)}`,
-    orgId: req.scope.orgId,
-    organizationId: req.scope.orgId,
-    schoolId: req.scope.schoolIds?.[0] || req.body.schoolId,
-    districtId: req.scope.districtId || req.body.districtId,
+    orgId: placement.orgId,
+    organizationId: placement.organizationId,
+    schoolId: placement.schoolId,
+    districtId: placement.districtId,
   });
   return res.status(201).json(created);
 });
@@ -38,7 +50,14 @@ router.put('/:id', authenticateToken, requirePermission('course.manage'), async 
   if (!canAccess(req.scope, existing, 'course')) {
     return res.status(403).json({ error: 'Forbidden: Course outside your scope' });
   }
-  const updated = await courseRepo.updateById(req.params.id, req.body);
+
+  const placement = resolveTenantPlacement(req.scope, req.body);
+  if (!placement.ok) {
+    return res.status(placement.status).json({ error: placement.error });
+  }
+
+  const safeUpdates = stripProtectedTenantFields(req.body);
+  const updated = await courseRepo.updateById(req.params.id, safeUpdates);
   return res.json(updated);
 });
 

@@ -34,11 +34,48 @@ const buildPlayerView = (session, resource, pid) => {
   };
 };
 
+const verifyHostSocket = async (socket, session) => {
+  const userId = socket?.user?.id || socket?.data?.user?.id;
+  if (!userId) {
+    return { ok: false, error: '403 Forbidden: Host clearance required' };
+  }
+  const dbUser = await userRepo.findByIdSafe(userId);
+  if (!dbUser || dbUser.status === 'Suspended' || !hasPermission(dbUser.role, 'session.host')) {
+    return { ok: false, error: '403 Forbidden: Host clearance required' };
+  }
+  const scope = await resolveScope(dbUser);
+  if (!canAccess(scope, session, 'session')) {
+    return { ok: false, error: '403 Forbidden: Session belongs to another teacher or tenant' };
+  }
+  return { ok: true, dbUser, scope };
+};
+
+const evictHostSocket = (socket, code, message) => {
+  if (code) socket.leave(`session:${code}:host`);
+  if (socket.userRole === 'host') socket.userRole = null;
+  socket.emit('session:error', { error: message });
+};
+
 async function broadcastSessionViews(io, session) {
   const code = session.joinCode;
   const resource = await resourceRepo.findById(session.resourceId);
 
-  io.to(`session:${code}:host`).emit('host:state', buildHostView(session, resource));
+  const hostRoom = `session:${code}:host`;
+  const hostSocketIds = [...(io.sockets.adapter.rooms.get(hostRoom) || [])];
+  if (hostSocketIds.length > 0) {
+    let hostView = null;
+    for (const sid of hostSocketIds) {
+      const sock = io.sockets.sockets.get(sid);
+      if (!sock) continue;
+      const auth = await verifyHostSocket(sock, session);
+      if (!auth.ok) {
+        evictHostSocket(sock, code, auth.error);
+        continue;
+      }
+      if (!hostView) hostView = buildHostView(session, resource);
+      sock.emit('host:state', hostView);
+    }
+  }
 
   for (const pid of Object.keys(session.participants || {})) {
     const view = buildPlayerView(session, resource, pid);
@@ -52,9 +89,13 @@ export const initSessionSocket = (io) => {
     if (token) {
       try {
         const decoded = verifyTokenValue(token);
-        if (decoded?.type !== 'player') socket.user = decoded;
+        if (decoded?.type !== 'player') {
+          socket.user = decoded;
+          socket.data.user = decoded;
+        }
       } catch {
         socket.user = null;
+        socket.data.user = null;
       }
     }
     if (playerToken) {
@@ -68,22 +109,12 @@ export const initSessionSocket = (io) => {
   });
 
   const authorizeHostAction = async (socket, session) => {
-    const userId = socket.user?.id;
-    if (!userId) {
-      socket.emit('session:error', { error: '403 Forbidden: Host clearance required' });
+    const auth = await verifyHostSocket(socket, session);
+    if (!auth.ok) {
+      evictHostSocket(socket, session.joinCode, auth.error);
       return null;
     }
-    const dbUser = await userRepo.findByIdSafe(userId);
-    if (!dbUser || dbUser.status === 'Suspended' || !hasPermission(dbUser.role, 'session.host')) {
-      socket.emit('session:error', { error: '403 Forbidden: Host clearance required' });
-      return null;
-    }
-    const scope = await resolveScope(dbUser);
-    if (!canAccess(scope, session, 'session')) {
-      socket.emit('session:error', { error: '403 Forbidden: Session belongs to another teacher or tenant' });
-      return null;
-    }
-    return { dbUser, scope };
+    return { dbUser: auth.dbUser, scope: auth.scope };
   };
 
   const safeHandler = (socket, handlerName, fn) => async (...args) => {

@@ -9,7 +9,7 @@ import { organizationRepo } from '../repositories/organizationRepo.js';
 import { refreshTokenRepo } from '../repositories/refreshTokenRepo.js';
 import { auditRepo } from '../repositories/auditRepo.js';
 import { authenticateToken, generateToken, verifyTokenValue } from '../middleware/auth.js';
-import { requirePermission, scopeFilter, canAccess } from '../auth/rbac.js';
+import { requirePermission, scopeFilter, canAccess, resolveTenantPlacement } from '../auth/rbac.js';
 import { ROLE_PORTAL } from '../../shared/roles.ts';
 import { ROLE_PERMISSIONS } from '../../shared/permissions.ts';
 
@@ -196,14 +196,24 @@ router.get('/:id', authenticateToken, requirePermission('class.read'), async (re
   return res.json(cls);
 });
 
-// POST /api/classes (RBAC: class.manage)
+// POST /api/classes (RBAC: class.manage + validated tenant placement)
 router.post('/', authenticateToken, requirePermission('class.manage'), async (req, res) => {
-  const { name, subject = 'General', gradeLevel = '9', color = '#FF319F', schoolId } = req.body;
+  const { name, subject = 'General', gradeLevel = '9', color = '#FF319F' } = req.body;
   if (!name || !String(name).trim()) {
     return res.status(400).json({ error: 'Class name is required' });
   }
 
-  const resolvedSchoolId = schoolId || req.scope.schoolIds?.[0] || req.scope.orgId;
+  const placement = resolveTenantPlacement(req.scope, req.body, {
+    requireEducation: true,
+    requireSchool: true,
+  });
+  if (!placement.ok) {
+    return res.status(placement.status).json({ error: placement.error });
+  }
+  if (!placement.schoolId) {
+    return res.status(403).json({ error: 'Forbidden: A valid school scope is required to create a class' });
+  }
+
   const created = await classRepo.create({
     id: `cls_${nanoid(8)}`,
     name: String(name).trim(),
@@ -213,9 +223,9 @@ router.post('/', authenticateToken, requirePermission('class.manage'), async (re
     ownerId: req.user.id,
     ownerName: req.user.name,
     coTeacherIds: [],
-    schoolId: resolvedSchoolId,
-    districtId: req.scope.districtId || undefined,
-    orgId: resolvedSchoolId,
+    schoolId: placement.schoolId,
+    districtId: placement.districtId,
+    orgId: placement.schoolId,
     joinCode: generateClassJoinCode(),
     roster: [],
     source: 'manual',

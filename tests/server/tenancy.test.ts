@@ -516,4 +516,221 @@ describe('Phase 2: Multi-Tenancy Scoping, 8 Demo Portals, Invites & Education Si
     expect(legitimateJoin.status).toBe(201);
     expect(legitimateJoin.body.user.schoolIds).toContain('org_oakridge_high');
   });
+
+  it('rejects client-supplied schoolId, districtId, and visibility spoofing on classes, resources, and courses', async () => {
+    const { token: teacherAToken } = await loginAgent(app, 'teacher@quizbee.com', 'Teacher@123');
+    const { token: districtAdminToken } = await loginAgent(app, 'districtadmin@quizbee.com', 'DistrictAdmin@123');
+    const { token: corpTrainerToken } = await loginAgent(app, 'trainer@quizbee.com', 'Trainer@123');
+
+    const indepReg = await request(app).post('/api/auth/register').send({
+      name: 'Indie Educator',
+      email: 'indie.sec@external.edu',
+      password: 'Password@123',
+      role: 'teacher',
+      schoolName: 'Indie Academy',
+    });
+    expect(indepReg.status).toBe(201);
+    const indepToken = indepReg.body.token;
+    const indepOrgId = indepReg.body.user.orgId;
+
+    // 1. Class creation rejects foreign schoolId for both Oakridge teacher and Indie teacher
+    expect(
+      (
+        await request(app)
+          .post('/api/classes')
+          .set('Authorization', `Bearer ${teacherAToken}`)
+          .send({ name: 'Spoofed Maple Class', schoolId: 'org_maple_middle' })
+      ).status
+    ).toBe(403);
+
+    expect(
+      (
+        await request(app)
+          .post('/api/classes')
+          .set('Authorization', `Bearer ${indepToken}`)
+          .send({ name: 'Spoofed Oakridge Class', schoolId: 'org_oakridge_high' })
+      ).status
+    ).toBe(403);
+
+    // Valid class by Indie teacher stays isolated to their org_sch_ind_* workspace
+    const indieClass = await request(app)
+      .post('/api/classes')
+      .set('Authorization', `Bearer ${indepToken}`)
+      .send({ name: 'Indie Physics 101' });
+    expect(indieClass.status).toBe(201);
+    expect(indieClass.body.schoolId).toBe(indepOrgId);
+
+    // 2. Resources reject foreign schoolId, districtId, and unauthorized visibility
+    for (const badBody of [
+      { title: 'Push To District', type: 'quiz', status: 'published', districtId: 'org_oakridge_district', visibility: 'district', questions: [] },
+      { title: 'No District Membership', type: 'quiz', status: 'published', visibility: 'district', questions: [] },
+      { title: 'Spoof School', type: 'quiz', status: 'published', schoolId: 'org_oakridge_high', visibility: 'school', questions: [] },
+      { title: 'Self Verified', type: 'quiz', status: 'published', visibility: 'verified', questions: [] },
+    ]) {
+      const r = await request(app)
+        .post('/api/resources')
+        .set('Authorization', `Bearer ${indepToken}`)
+        .send(badBody);
+      expect(r.status).toBe(403);
+    }
+
+    // Create private resource and ensure PUT cannot mutate ownership/tenant or escalate visibility
+    const createdPrivate = await request(app)
+      .post('/api/resources')
+      .set('Authorization', `Bearer ${indepToken}`)
+      .send({ title: 'Indie Quiz', type: 'quiz', status: 'published', visibility: 'private', questions: [] });
+    expect(createdPrivate.status).toBe(201);
+    expect(createdPrivate.body.districtId).toBeUndefined();
+
+    const escalatedPut = await request(app)
+      .put(`/api/resources/${createdPrivate.body.id}`)
+      .set('Authorization', `Bearer ${indepToken}`)
+      .send({ districtId: 'org_oakridge_district', visibility: 'district', ownerId: 'usr_teacher_1' });
+    expect(escalatedPut.status).toBe(403);
+
+    // Verify none of Indie teacher's content leaked into Oakridge teacher library
+    const oakResList = await request(app)
+      .get('/api/resources')
+      .set('Authorization', `Bearer ${teacherAToken}`);
+    expect(oakResList.status).toBe(200);
+    expect(oakResList.body.some((r: any) => r.id === createdPrivate.body.id)).toBe(false);
+
+    // Corporate trainer cannot attach school/district fields to resources
+    expect(
+      (
+        await request(app)
+          .post('/api/resources')
+          .set('Authorization', `Bearer ${corpTrainerToken}`)
+          .send({ title: 'Corp Spoof', schoolId: 'org_oakridge_high', visibility: 'school', questions: [] })
+      ).status
+    ).toBe(403);
+
+    // 3. Courses reject foreign schoolId/districtId/orgId on POST and PUT
+    expect(
+      (
+        await request(app)
+          .post('/api/courses')
+          .set('Authorization', `Bearer ${indepToken}`)
+          .send({ title: 'Spoofed Course', schoolId: 'org_oakridge_high', districtId: 'org_oakridge_district' })
+      ).status
+    ).toBe(403);
+
+    const validCourse = await request(app)
+      .post('/api/courses')
+      .set('Authorization', `Bearer ${indepToken}`)
+      .send({ title: 'Indie Course', modules: [] });
+    expect(validCourse.status).toBe(201);
+    expect(validCourse.body.schoolId).toBe(indepOrgId);
+
+    expect(
+      (
+        await request(app)
+          .put(`/api/courses/${validCourse.body.id}`)
+          .set('Authorization', `Bearer ${indepToken}`)
+          .send({ title: 'Hijack', schoolId: 'org_oakridge_high', orgId: 'org_acme' })
+      ).status
+    ).toBe(403);
+
+    // 4. Legitimate district_admin CAN publish district-visible resource and create in-district class
+    const distResource = await request(app)
+      .post('/api/resources')
+      .set('Authorization', `Bearer ${districtAdminToken}`)
+      .send({ title: 'Oakridge USD Benchmark', type: 'quiz', status: 'published', visibility: 'district', questions: [] });
+    expect(distResource.status).toBe(201);
+    expect(distResource.body.districtId).toBe('org_oakridge_district');
+
+    const distClass = await request(app)
+      .post('/api/classes')
+      .set('Authorization', `Bearer ${districtAdminToken}`)
+      .send({ name: 'Maple Robotics', schoolId: 'org_maple_middle' });
+    expect(distClass.status).toBe(201);
+    expect(distClass.body.schoolId).toBe('org_maple_middle');
+  });
+
+  it('evicts demoted host sockets from host room before broadcasting answer-triggered host:state updates', async () => {
+    const { token: teacherAToken } = await loginAgent(app, 'teacher@quizbee.com', 'Teacher@123');
+
+    const sessRes = await request(app)
+      .post('/api/sessions')
+      .set('Authorization', `Bearer ${teacherAToken}`)
+      .send({ resourceId: 'res_edu_bio_1', mode: 'live_instructor' });
+    expect(sessRes.status).toBe(201);
+    const joinCode = sessRes.body.joinCode;
+
+    const startRes = await request(app)
+      .post(`/api/sessions/${joinCode}/start`)
+      .set('Authorization', `Bearer ${teacherAToken}`);
+    expect(startRes.status).toBe(200);
+
+    const joinRes = await request(app)
+      .post(`/api/sessions/${joinCode}/join`)
+      .send({ name: 'Active Student', email: 'student.evict@oakridge.edu' });
+    expect(joinRes.status).toBe(200);
+    const playerToken = joinRes.body.playerToken;
+
+    const httpServer = http.createServer(app);
+    const io = new SocketIOServer(httpServer, { cors: { origin: '*' } });
+    initSessionSocket(io);
+    await new Promise<void>((resolve) => httpServer.listen(0, resolve));
+    const port = (httpServer.address() as any).port;
+
+    const hostSock = ioClient(`http://127.0.0.1:${port}`, {
+      auth: { token: teacherAToken },
+      transports: ['websocket'],
+    });
+    const playerSock = ioClient(`http://127.0.0.1:${port}`, {
+      auth: { playerToken },
+      transports: ['websocket'],
+    });
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        hostSock.once('host:state', () => resolve());
+        hostSock.once('session:error', (e: any) => reject(new Error(e.error)));
+        hostSock.emit('join-session', { sessionCode: joinCode, role: 'host' });
+      });
+
+      await new Promise<void>((resolve, reject) => {
+        playerSock.once('player:state', () => resolve());
+        playerSock.once('session:error', (e: any) => reject(new Error(e.error)));
+        playerSock.emit('join-session', { sessionCode: joinCode, playerToken });
+      });
+
+      // Demote host in MongoDB while hostSock stays idle in the room
+      await User.updateOne({ id: 'usr_teacher_1' }, { $set: { role: 'student' } });
+
+      let receivedHostStateAfterDemotion = false;
+      hostSock.on('host:state', () => {
+        receivedHostStateAfterDemotion = true;
+      });
+
+      const revokedErrPromise = new Promise<any>((resolve) => {
+        hostSock.once('session:error', resolve);
+      });
+
+      const answerResultPromise = new Promise<any>((resolve) => {
+        playerSock.once('answer:result', resolve);
+      });
+
+      playerSock.emit('submit-answer', {
+        sessionCode: joinCode,
+        playerToken,
+        questionId: 'q_bio_1',
+        selectedOptionIds: ['bio_o1'],
+        timeSpentSeconds: 9,
+      });
+
+      const [ansRes, revokedErr] = await Promise.all([answerResultPromise, revokedErrPromise]);
+      expect(ansRes.isCorrect).toBe(true);
+      expect(revokedErr.error).toMatch(/403|revoked|Forbidden/i);
+
+      await new Promise((r) => setTimeout(r, 100));
+      expect(receivedHostStateAfterDemotion).toBe(false);
+    } finally {
+      await User.updateOne({ id: 'usr_teacher_1' }, { $set: { role: 'teacher' } });
+      hostSock.disconnect();
+      playerSock.disconnect();
+      await new Promise<void>((resolve) => io.close(() => resolve()));
+    }
+  });
 });
