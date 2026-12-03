@@ -3,6 +3,7 @@ import { nanoid } from 'nanoid';
 import { sessionRepo } from '../repositories/sessionRepo.js';
 import { resourceRepo } from '../repositories/resourceRepo.js';
 import { assignmentRepo } from '../repositories/assignmentRepo.js';
+import { accommodationRepo } from '../repositories/accommodationRepo.js';
 import { userRepo } from '../repositories/userRepo.js';
 import { reportService } from '../services/reportService.js';
 import { gradeQuestionResponse } from '../grading/index.js';
@@ -91,8 +92,11 @@ router.get('/:code', async (req, res) => {
     }
   }
 
+  const accommodations = !isHost && callerId ? await accommodationRepo.findByUserId(callerId) : null;
+
   return res.json({
     ...(isHost ? session : serializeSessionForPublic(session)),
+    accommodations: accommodations || undefined,
     resource: resource
       ? toPublicResource(resource, {
           includeAnswerKey: isHost,
@@ -101,6 +105,7 @@ router.get('/:code', async (req, res) => {
             : session.showQuestionAnswers
             ? session.currentQuestionIndex
             : -1,
+          accommodations,
         })
       : null,
   });
@@ -221,13 +226,16 @@ router.post('/self-play', authenticateToken, async (req, res) => {
     userId: req.user.id,
   });
 
+  const accommodations = await accommodationRepo.findByUserId(req.user.id);
+
   return res.status(201).json({
     success: true,
     playerToken,
     participantId,
     participant: toPublicParticipant(participant, { includeAnswers: true }),
     session: serializeSessionForPublic(created),
-    resource: toPublicResource(resource, { includeAnswerKey: false }),
+    accommodations: accommodations || undefined,
+    resource: toPublicResource(resource, { includeAnswerKey: false, accommodations }),
   });
 });
 
@@ -401,6 +409,7 @@ router.post('/:code/answer', async (req, res) => {
     orderedIds = [],
     matchingPairs = {},
     categoryAssignments = {},
+    response,
     timeSpentSeconds = 10,
   } = req.body;
   if (!questionId) return res.status(400).json({ error: 'questionId is required' });
@@ -421,10 +430,23 @@ router.post('/:code/answer', async (req, res) => {
     }
   }
 
+  const accommodations = participant.userId
+    ? await accommodationRepo.findByUserId(participant.userId)
+    : null;
+  const submissionPayload = {
+    ...req.body,
+    selectedOptionIds,
+    textAnswer,
+    orderedIds,
+    matchingPairs,
+    categoryAssignments,
+    response,
+  };
+
   const graded = gradeQuestionResponse(
     question,
-    { selectedOptionIds, textAnswer, orderedIds, matchingPairs, categoryAssignments },
-    { timeSpentSeconds }
+    submissionPayload,
+    { timeSpentSeconds, accommodations }
   );
 
   const answerRecord = {
@@ -434,6 +456,7 @@ router.post('/:code/answer', async (req, res) => {
     orderedIds,
     matchingPairs,
     categoryAssignments,
+    response: response || undefined,
     isCorrect: graded.correct,
     credit: graded.credit,
     pointsEarned: graded.pointsEarned,

@@ -89,26 +89,41 @@ export interface AccommodationProfile {
   reducedOptions: boolean;
 }
 
-export type ResourceType = 'quiz' | 'lesson' | 'presentation' | 'course' | 'roleplay' | 'interactive_video';
+import type { QuestionType, QuestionMedia } from '../../shared/questionTypes';
+import type {
+  ResourceType,
+  ResourceVisibility,
+  SlideItem,
+  PassageItem,
+  InteractiveVideoData,
+  FlashcardItem,
+  CollectionDTO,
+} from '../../shared/resourceTypes';
 
-export type QuestionType =
-  | 'multiple_choice'
-  | 'multiple_select'
-  | 'true_false'
-  | 'short_text'
-  | 'poll'
-  | 'word_cloud'
-  | 'reorder'
-  | 'matching'
-  | 'categorize'
-  | 'slide';
+export type {
+  QuestionType,
+  QuestionMedia,
+  QuestionPayload,
+  SubmissionResponse,
+  QuestionTypeMeta,
+} from '../../shared/questionTypes';
+export type {
+  ResourceType,
+  ResourceVisibility,
+  SlideItem,
+  PassageItem,
+  InteractiveVideoData,
+  VideoPausePoint,
+  FlashcardItem,
+  CollectionDTO as CollectionItem,
+} from '../../shared/resourceTypes';
 
 export interface QuestionOption {
   id: string;
   text: string;
   isCorrect?: boolean;
-  matchTarget?: string; // For matching questions
-  category?: string; // For categorize questions
+  matchTarget?: string; // Legacy matching questions
+  category?: string; // Legacy categorize questions
 }
 
 export interface Question {
@@ -119,9 +134,18 @@ export interface Question {
   explanation?: string;
   points: number;
   timeLimitSeconds: number; // 0 for unlimited
+  timeLimitSec?: number;
   mediaUrl?: string;
+  media?: QuestionMedia;
   mediaType?: 'image' | 'video' | 'audio';
   slideContent?: string; // Markdown/HTML content for slide blocks
+  standards?: string[];
+  rubric?: string;
+  config?: Record<string, any>;
+  answerKey?: any;
+  // Server-projected public fields for scrambled interactive types
+  matchTargets?: string[];
+  categories?: string[];
 }
 
 export interface Resource {
@@ -132,9 +156,21 @@ export interface Resource {
   ownerId: string;
   ownerName: string;
   organizationId: string;
+  orgId?: string;
+  schoolId?: string;
+  districtId?: string;
+  visibility?: ResourceVisibility;
   status: 'draft' | 'published';
   tags: string[];
+  subjects?: string[];
+  grades?: string[];
+  standards?: string[];
+  forkedFromId?: string | null;
   coverImage?: string;
+  slides?: SlideItem[];
+  passages?: PassageItem[];
+  video?: InteractiveVideoData;
+  flashcards?: FlashcardItem[];
   questions: Question[];
   createdAt: string;
   updatedAt: string;

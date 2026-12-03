@@ -8,7 +8,7 @@ const TeacherPortalPage = lazyNamed(
   () => import('../pages/education/TeacherPortalPage'),
   'TeacherPortalPage'
 );
-const EditorPage = lazyNamed(() => import('../pages/app/EditorPage'), 'EditorPage');
+const EditorPage = lazyNamed(() => import('../pages/editor/EditorPage'), 'EditorPage');
 const AiStudioPage = lazyNamed(() => import('../pages/app/AiStudioPage'), 'AiStudioPage');
 
 export const teacherRoutes = (

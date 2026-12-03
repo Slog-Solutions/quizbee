@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { Session, Resource, Report } from '../types';
+import { Session, Resource, Report, SubmissionResponse } from '../types';
 import { apiRequest, getPlayerToken, setPlayerSession } from '../utils/api';
 import { getSocket, reconnectSocketWithAuth } from '../utils/socket';
 import { useToast } from './ToastContext';
@@ -21,8 +21,9 @@ interface LiveContextType {
     participantId: string,
     questionId: string,
     selectedOptionIds: string[],
-    textAnswer?: string
-  ) => Promise<{ isCorrect?: boolean; pointsEarned?: number } | null>;
+    textAnswer?: string,
+    response?: SubmissionResponse
+  ) => Promise<{ isCorrect?: boolean; pointsEarned?: number; needsManualGrading?: boolean } | null>;
   startSession: (joinCode: string) => Promise<void>;
   advanceSessionQuestion: (joinCode: string, totalQuestions?: number) => Promise<void>;
   toggleRevealAnswers: (joinCode: string) => Promise<void>;
@@ -207,25 +208,43 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
     _participantId: string,
     questionId: string,
     selectedOptionIds: string[],
-    textAnswer?: string
+    textAnswer?: string,
+    response?: SubmissionResponse
   ) => {
     const cleanCode = joinCode.trim().toUpperCase();
     const pToken = getPlayerToken();
     if (!pToken) return null;
 
+    const payloadBody = {
+      questionId,
+      selectedOptionIds: response?.selectedOptionIds || selectedOptionIds,
+      textAnswer: response?.textAnswer ?? textAnswer,
+      orderedIds: response?.orderedIds,
+      matchingPairs: response?.matchingPairs,
+      categoryAssignments: response?.categoryAssignments,
+      response,
+    };
+
     const { ok, data } = await apiRequest<{
       success: boolean;
       isCorrect: boolean;
       pointsEarned: number;
+      needsManualGrading?: boolean;
       session: Session;
     }>(`/api/sessions/${cleanCode}/answer`, {
       method: 'POST',
       headers: { 'x-player-token': pToken },
-      body: JSON.stringify({ questionId, selectedOptionIds, textAnswer }),
+      body: JSON.stringify(payloadBody),
     });
 
     if (ok && data?.session) {
-      setSessions((prev) => ({ ...prev, [cleanCode]: data.session }));
+      setSessions((prev) => ({
+        ...prev,
+        [cleanCode]: {
+          ...data.session,
+          resource: (prev[cleanCode] as any)?.resource,
+        },
+      }));
       try {
         getSocket().emit('join-session', {
           sessionCode: cleanCode,

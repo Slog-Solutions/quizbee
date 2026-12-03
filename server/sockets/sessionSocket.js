@@ -1,6 +1,7 @@
 import { verifyTokenValue, verifyPlayerToken } from '../middleware/auth.js';
 import { sessionRepo } from '../repositories/sessionRepo.js';
 import { resourceRepo } from '../repositories/resourceRepo.js';
+import { accommodationRepo } from '../repositories/accommodationRepo.js';
 import { userRepo } from '../repositories/userRepo.js';
 import { reportService } from '../services/reportService.js';
 import { gradeQuestionResponse } from '../grading/index.js';
@@ -13,7 +14,7 @@ const buildHostView = (session, resource) => ({
   resource: resource ? toPublicResource(resource, { includeAnswerKey: true }) : null,
 });
 
-const buildPlayerView = (session, resource, pid) => {
+const buildPlayerView = (session, resource, pid, accommodations = null) => {
   const sanitizedParticipants = {};
   for (const [id, p] of Object.entries(session.participants || {})) {
     sanitizedParticipants[id] =
@@ -22,6 +23,7 @@ const buildPlayerView = (session, resource, pid) => {
 
   return {
     ...session,
+    accommodations: accommodations || undefined,
     participants: sanitizedParticipants,
     resource: resource
       ? toPublicResource(resource, {
@@ -29,6 +31,7 @@ const buildPlayerView = (session, resource, pid) => {
           revealedQuestionIndex: session.showQuestionAnswers
             ? session.currentQuestionIndex
             : -1,
+          accommodations,
         })
       : null,
   };
@@ -77,8 +80,16 @@ async function broadcastSessionViews(io, session) {
     }
   }
 
-  for (const pid of Object.keys(session.participants || {})) {
-    const view = buildPlayerView(session, resource, pid);
+  const accCache = new Map();
+  for (const [pid, p] of Object.entries(session.participants || {})) {
+    let acc = null;
+    if (p?.userId) {
+      if (!accCache.has(p.userId)) {
+        accCache.set(p.userId, await accommodationRepo.findByUserId(p.userId));
+      }
+      acc = accCache.get(p.userId);
+    }
+    const view = buildPlayerView(session, resource, pid, acc);
     io.to(`session:${code}:player:${pid}`).emit('player:state', view);
   }
 }
@@ -249,10 +260,13 @@ export const initSessionSocket = (io) => {
         }
       }
 
+      const accommodations = player.userId
+        ? await accommodationRepo.findByUserId(player.userId)
+        : null;
       const graded = gradeQuestionResponse(
         question,
-        { selectedOptionIds, textAnswer, orderedIds, matchingPairs, categoryAssignments },
-        { timeSpentSeconds }
+        payload,
+        { timeSpentSeconds, accommodations }
       );
 
       const answerRecord = {
@@ -262,6 +276,7 @@ export const initSessionSocket = (io) => {
         orderedIds,
         matchingPairs,
         categoryAssignments,
+        response: payload.response || undefined,
         isCorrect: graded.correct,
         credit: graded.credit,
         pointsEarned: graded.pointsEarned,

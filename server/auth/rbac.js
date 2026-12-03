@@ -75,7 +75,7 @@ export function scopeFilter(scope, entity) {
         $or: [{ ownerId: scope.userId }, { coTeacherIds: scope.userId }],
       };
     }
-    if (entity === 'resource') {
+    if (entity === 'resource' || entity === 'collection') {
       const visibilityOrs = [
         { ownerId: scope.userId },
         { visibility: { $in: ['public', 'verified'] } },
@@ -105,11 +105,11 @@ export function scopeFilter(scope, entity) {
     if (entity === 'class') {
       return { archived: { $ne: true }, 'roster.userId': scope.userId };
     }
-    if (entity === 'resource') {
+    if (entity === 'resource' || entity === 'collection') {
       const ors = [{ visibility: { $in: ['public', 'verified'] } }];
       if (scope.schoolIds.length > 0) ors.push({ schoolId: { $in: scope.schoolIds } });
       if (scope.districtId) ors.push({ districtId: scope.districtId });
-      return { status: 'published', $or: ors };
+      return entity === 'resource' ? { status: 'published', $or: ors } : { $or: ors };
     }
     if (entity === 'user') return { id: scope.userId };
     return { id: '__forbidden__' };
@@ -122,7 +122,7 @@ export function scopeFilter(scope, entity) {
     if (entity === 'user') {
       return { $or: [{ orgId: { $in: ids } }, { schoolIds: { $in: ids } }] };
     }
-    if (entity === 'resource') {
+    if (entity === 'resource' || entity === 'collection') {
       return {
         $or: [
           { schoolId: { $in: ids } },
@@ -149,7 +149,7 @@ export function scopeFilter(scope, entity) {
         ],
       };
     }
-    if (entity === 'resource') {
+    if (entity === 'resource' || entity === 'collection') {
       return {
         $or: [
           { districtId: scope.districtId },
@@ -196,7 +196,7 @@ export function canAccess(scope, doc, entity) {
         (Array.isArray(doc.coTeacherIds) && doc.coTeacherIds.includes(scope.userId))
       );
     }
-    if (entity === 'resource') {
+    if (entity === 'resource' || entity === 'collection') {
       if (doc.ownerId === scope.userId) return true;
       if (doc.visibility === 'public' || doc.visibility === 'verified') return true;
       if (doc.visibility === 'school' && doc.schoolId && scope.schoolIds.includes(doc.schoolId)) {
@@ -220,8 +220,8 @@ export function canAccess(scope, doc, entity) {
     if (entity === 'class') {
       return Array.isArray(doc.roster) && doc.roster.some((r) => r.userId === scope.userId);
     }
-    if (entity === 'resource') {
-      if (doc.status !== 'published') return false;
+    if (entity === 'resource' || entity === 'collection') {
+      if (entity === 'resource' && doc.status !== 'published') return false;
       if (doc.visibility === 'public' || doc.visibility === 'verified') return true;
       if (doc.schoolId && scope.schoolIds.includes(doc.schoolId)) return true;
       if (doc.districtId && doc.districtId === scope.districtId) return true;
@@ -231,7 +231,7 @@ export function canAccess(scope, doc, entity) {
   }
 
   if (role === 'school_admin') {
-    if (entity === 'resource' && (doc.visibility === 'public' || doc.visibility === 'verified')) {
+    if ((entity === 'resource' || entity === 'collection') && (doc.visibility === 'public' || doc.visibility === 'verified')) {
       return true;
     }
     const docOrg = doc.schoolId || doc.orgId || doc.organizationId;
@@ -244,7 +244,7 @@ export function canAccess(scope, doc, entity) {
 
   if (role === 'district_admin') {
     const allIds = [...new Set([scope.districtId, ...scope.childSchoolIds].filter(Boolean))];
-    if (entity === 'resource' && (doc.visibility === 'public' || doc.visibility === 'verified')) {
+    if ((entity === 'resource' || entity === 'collection') && (doc.visibility === 'public' || doc.visibility === 'verified')) {
       return true;
     }
     if (doc.districtId && doc.districtId === scope.districtId) return true;

@@ -21,6 +21,8 @@ import inviteRoutes from './routes/inviteRoutes.js';
 import demoRequestRoutes from './routes/demoRequestRoutes.js';
 import standardRoutes from './routes/standardRoutes.js';
 import studentRoutes from './routes/studentRoutes.js';
+import uploadRoutes from './routes/uploadRoutes.js';
+import collectionRoutes from './routes/collectionRoutes.js';
 
 export const ALLOWED_ORIGINS = [
   process.env.CLIENT_URL || 'http://localhost:3000',
@@ -122,6 +124,8 @@ export function createApp() {
   app.use('/api/demo-requests', demoRequestRoutes);
   app.use('/api/standards', standardRoutes);
   app.use('/api/student', studentRoutes);
+  app.use('/api/uploads', uploadRoutes);
+  app.use('/api/collections', collectionRoutes);
 
   app.use('/api', (req, res) => {
     res.status(404).json({

@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { quizbeeQueryClient } from './lib/queryClient';
 import { QuizbeeProvider } from './context/QuizbeeContext';
+import { AccommodationProvider } from './accommodations/AccommodationProvider';
 import { ToastContainer } from './components/common/Toast';
 import { publicRoutes } from './routes/public';
 import { authRoutes } from './routes/auth';
@@ -26,25 +27,27 @@ export const App: React.FC = () => {
   return (
     <QueryClientProvider client={quizbeeQueryClient}>
       <QuizbeeProvider>
-        <BrowserRouter>
-          <Suspense fallback={<RouteFallback />}>
-            <Routes>
-              {publicRoutes}
-              {authRoutes}
-              {adminRoutes}
-              {managerRoutes}
-              {trainerRoutes}
-              {learnerRoutes}
-              {teacherRoutes}
-              {studentRoutes}
-              {schoolAdminRoutes}
-              {districtAdminRoutes}
-              {liveRoutes}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </Suspense>
-          <ToastContainer />
-        </BrowserRouter>
+        <AccommodationProvider>
+          <BrowserRouter>
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
+                {publicRoutes}
+                {authRoutes}
+                {adminRoutes}
+                {managerRoutes}
+                {trainerRoutes}
+                {learnerRoutes}
+                {teacherRoutes}
+                {studentRoutes}
+                {schoolAdminRoutes}
+                {districtAdminRoutes}
+                {liveRoutes}
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
+            <ToastContainer />
+          </BrowserRouter>
+        </AccommodationProvider>
       </QuizbeeProvider>
     </QueryClientProvider>
   );

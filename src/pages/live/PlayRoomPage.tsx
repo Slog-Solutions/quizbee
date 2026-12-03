@@ -4,6 +4,9 @@ import { useQuizbee } from '../../context/QuizbeeContext';
 import { soundManager } from '../../utils/audio';
 import { getSocket } from '../../utils/socket';
 import { getPlayerToken, getPlayerPidForSession } from '../../utils/api';
+import { QuestionPlayer } from '../../questionTypes/QuestionPlayer';
+import { AccommodationControls } from '../../accommodations/AccommodationProvider';
+import type { SubmissionResponse } from '../../types';
 import {
   Volume2,
   VolumeX,
@@ -96,8 +99,13 @@ export const PlayRoomPage: React.FC = () => {
   const participant = participantId && session ? session.participants?.[participantId] : undefined;
 
   const [selectedOptionIds, setSelectedOptionIds] = useState<string[]>([]);
+  const [questionResponse, setQuestionResponse] = useState<SubmissionResponse | undefined>(undefined);
   const [hasSubmitted, setHasSubmitted] = useState(false);
-  const [feedback, setFeedback] = useState<{ isCorrect: boolean; points: number } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    isCorrect: boolean;
+    points: number;
+    needsManualGrading?: boolean;
+  } | null>(null);
   const [muted, setMuted] = useState(soundManager.getMuted());
   const [localQuestionIndex, setLocalQuestionIndex] = useState(session?.currentQuestionIndex || 0);
 
@@ -128,6 +136,7 @@ export const PlayRoomPage: React.FC = () => {
     ) {
       setLocalQuestionIndex(session.currentQuestionIndex);
       setSelectedOptionIds([]);
+      setQuestionResponse(undefined);
       setHasSubmitted(false);
       setFeedback(null);
     }
@@ -189,37 +198,46 @@ export const PlayRoomPage: React.FC = () => {
   const currentQuestion = resource.questions[localQuestionIndex];
   const totalQuestions = resource.questions.length;
 
-  const handleSelectOption = (optId: string) => {
-    if (hasSubmitted) return;
+  const instantSubmitTypes = new Set(['multiple_choice', 'true_false', 'poll']);
 
-    if (currentQuestion.type === 'multiple_select') {
-      if (selectedOptionIds.includes(optId)) {
-        setSelectedOptionIds(selectedOptionIds.filter((id) => id !== optId));
-      } else {
-        setSelectedOptionIds([...selectedOptionIds, optId]);
-      }
-    } else {
-      setSelectedOptionIds([optId]);
-      handleAnswerSubmit([optId]);
+  const handlePlayerChange = (nextResp: SubmissionResponse) => {
+    if (hasSubmitted || !currentQuestion) return;
+    setQuestionResponse(nextResp);
+    if (nextResp.selectedOptionIds) {
+      setSelectedOptionIds(nextResp.selectedOptionIds);
+    }
+    if (instantSubmitTypes.has(currentQuestion.type) && nextResp.selectedOptionIds?.length) {
+      void handleAnswerSubmit(nextResp.selectedOptionIds, nextResp);
     }
   };
 
-  const handleAnswerSubmit = async (optionsToSubmit = selectedOptionIds) => {
+  const handleAnswerSubmit = async (
+    optionsToSubmit = selectedOptionIds,
+    responseToSubmit: SubmissionResponse | undefined = questionResponse
+  ) => {
     if (hasSubmitted || !currentQuestion) return;
     setHasSubmitted(true);
 
     // Server-authoritative grading only
-    const result = await submitAnswer(session.joinCode, participant.id, currentQuestion.id, optionsToSubmit);
+    const result = await submitAnswer(
+      session.joinCode,
+      participant.id,
+      currentQuestion.id,
+      optionsToSubmit,
+      responseToSubmit?.textAnswer,
+      responseToSubmit
+    );
     const correct = Boolean(result?.isCorrect);
     const points = Number(result?.pointsEarned || 0);
+    const needsManualGrading = Boolean(result?.needsManualGrading);
 
     if (correct) {
       soundManager.playCorrect();
-    } else {
+    } else if (!needsManualGrading) {
       soundManager.playIncorrect();
     }
 
-    setFeedback({ isCorrect: correct, points });
+    setFeedback({ isCorrect: correct, points, needsManualGrading });
   };
 
   return (
@@ -284,12 +302,14 @@ export const PlayRoomPage: React.FC = () => {
           <div className="w-full flex-1 flex flex-col justify-between py-4 space-y-6 animate-in fade-in">
             {/* Question Counter & Prompt */}
             <div className="space-y-4">
-              <div className="flex items-center justify-between text-xs text-[#FFC48A]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#FFC48A]">
                 <span className="font-bold uppercase tracking-wider">
                   Question {localQuestionIndex + 1} of {totalQuestions}
                 </span>
                 <span className="font-mono">{currentQuestion.points} pts</span>
               </div>
+
+              <AccommodationControls compact promptText={currentQuestion.prompt} />
 
               <div className="p-6 sm:p-8 rounded-3xl bg-white/10 border border-white/15 text-center shadow-xl">
                 <h2 className="text-lg sm:text-xl font-extrabold text-white leading-snug">
@@ -302,19 +322,25 @@ export const PlayRoomPage: React.FC = () => {
             {hasSubmitted && feedback && (
               <div
                 className={`p-5 rounded-3xl border text-center space-y-2 animate-in zoom-in-95 ${
-                  feedback.isCorrect
+                  feedback.needsManualGrading
+                    ? 'bg-amber-950/90 border-amber-500 text-amber-200'
+                    : feedback.isCorrect
                     ? 'bg-emerald-950/90 border-emerald-500 text-emerald-200'
                     : 'bg-rose-950/90 border-rose-500 text-rose-200'
                 }`}
               >
                 <div className="flex items-center justify-center gap-2">
-                  {feedback.isCorrect ? (
+                  {feedback.isCorrect || feedback.needsManualGrading ? (
                     <CheckCircle2 className="w-6 h-6 text-emerald-400" />
                   ) : (
                     <XCircle className="w-6 h-6 text-rose-400" />
                   )}
                   <span className="text-base font-black">
-                    {feedback.isCorrect ? 'Correct! Excellent response.' : 'Not quite right this time.'}
+                    {feedback.needsManualGrading
+                      ? 'Submitted for instructor review!'
+                      : feedback.isCorrect
+                      ? 'Correct! Excellent response.'
+                      : 'Not quite right this time.'}
                   </span>
                 </div>
                 {feedback.isCorrect && (
@@ -331,50 +357,23 @@ export const PlayRoomPage: React.FC = () => {
               </div>
             )}
 
-            {/* Choices Grid */}
+            {/* Registry-driven Question Player */}
             <div className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {currentQuestion.options.map((opt, oIdx) => {
-                  const colors = [
-                    'bg-rose-800/40 border-rose-500/30 hover:bg-rose-800/60 active:scale-98',
-                    'bg-blue-800/40 border-blue-500/30 hover:bg-blue-800/60 active:scale-98',
-                    'bg-amber-800/40 border-amber-500/30 hover:bg-amber-800/60 active:scale-98',
-                    'bg-emerald-800/40 border-emerald-500/30 hover:bg-emerald-800/60 active:scale-98',
-                  ];
-                  const color = colors[oIdx % colors.length];
-                  const isSelected = selectedOptionIds.includes(opt.id);
+              <QuestionPlayer
+                question={currentQuestion}
+                value={questionResponse}
+                onChange={handlePlayerChange}
+                disabled={hasSubmitted}
+              />
 
-                  return (
-                    <button
-                      key={opt.id}
-                      onClick={() => handleSelectOption(opt.id)}
-                      disabled={hasSubmitted}
-                      className={`p-5 rounded-2xl border text-left font-bold text-sm transition-all flex items-center justify-between cursor-pointer disabled:cursor-not-allowed ${color} ${
-                        isSelected
-                          ? 'ring-4 ring-[#FF319F] bg-[#FF319F]/30 border-[#FF319F]'
-                          : ''
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="w-7 h-7 rounded-lg bg-white/20 text-xs font-black flex items-center justify-center shrink-0">
-                          {String.fromCharCode(65 + oIdx)}
-                        </span>
-                        <span>{opt.text}</span>
-                      </div>
-                      {isSelected && <Check className="w-5 h-5 text-[#FF319F] shrink-0" />}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Submit for multiple select */}
-              {currentQuestion.type === 'multiple_select' && !hasSubmitted && (
+              {!instantSubmitTypes.has(currentQuestion.type) && !hasSubmitted && (
                 <button
+                  type="button"
                   onClick={() => handleAnswerSubmit()}
-                  disabled={selectedOptionIds.length === 0}
-                  className="w-full py-3.5 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] transition-all disabled:opacity-50"
+                  disabled={!questionResponse}
+                  className="w-full py-3.5 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] transition-all disabled:opacity-50 cursor-pointer"
                 >
-                  Submit Selections ({selectedOptionIds.length} chosen)
+                  Submit Answer
                 </button>
               )}
             </div>
@@ -387,6 +386,7 @@ export const PlayRoomPage: React.FC = () => {
                     if (localQuestionIndex + 1 < totalQuestions) {
                       setLocalQuestionIndex((prev) => prev + 1);
                       setSelectedOptionIds([]);
+                      setQuestionResponse(undefined);
                       setHasSubmitted(false);
                       setFeedback(null);
                     } else {

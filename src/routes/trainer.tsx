@@ -7,7 +7,7 @@ import { lazyNamed } from './lazyNamed';
 const DashboardPage = lazyNamed(() => import('../pages/app/DashboardPage'), 'DashboardPage');
 const AiStudioPage = lazyNamed(() => import('../pages/app/AiStudioPage'), 'AiStudioPage');
 const LibraryPage = lazyNamed(() => import('../pages/app/LibraryPage'), 'LibraryPage');
-const EditorPage = lazyNamed(() => import('../pages/app/EditorPage'), 'EditorPage');
+const EditorPage = lazyNamed(() => import('../pages/editor/EditorPage'), 'EditorPage');
 const CoursesPage = lazyNamed(() => import('../pages/app/CoursesPage'), 'CoursesPage');
 const CourseDetailPage = lazyNamed(() => import('../pages/app/CourseDetailPage'), 'CourseDetailPage');
 const GroupsPage = lazyNamed(() => import('../pages/app/GroupsPage'), 'GroupsPage');

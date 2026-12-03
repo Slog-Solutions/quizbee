@@ -8,6 +8,7 @@ import {
   Session,
   Report,
   RoleplayScenario,
+  SubmissionResponse,
 } from '../types';
 import type { Permission } from '../../shared/permissions';
 import { INITIAL_ROLEPLAYS } from '../data/mockData';
@@ -80,8 +81,9 @@ interface QuizbeeContextType {
     participantId: string,
     questionId: string,
     selectedOptionIds: string[],
-    textAnswer?: string
-  ) => Promise<{ isCorrect?: boolean; pointsEarned?: number } | null>;
+    textAnswer?: string,
+    response?: SubmissionResponse
+  ) => Promise<{ isCorrect?: boolean; pointsEarned?: number; needsManualGrading?: boolean } | null>;
   startSession: (joinCode: string) => Promise<void>;
   advanceSessionQuestion: (joinCode: string, totalQuestions?: number) => Promise<void>;
   toggleRevealAnswers: (joinCode: string) => Promise<void>;

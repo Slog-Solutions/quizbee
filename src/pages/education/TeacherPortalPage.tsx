@@ -192,13 +192,21 @@ export const TeacherPortalPage: React.FC<TeacherPortalPageProps> = ({ section = 
                       {res.ownerName} • {res.questions?.length || 0} items
                     </p>
                   </div>
-                  <Link
-                    to={`/teacher/activity/${res.id}`}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#FFF8F4] border border-[#E8DDE4] text-[11px] font-bold text-[#3D172D]"
-                  >
-                    <Radio className="w-3 h-3 text-[#FF319F]" />
-                    Open
-                  </Link>
+                  <div className="flex items-center gap-1.5">
+                    <Link
+                      to={`/teacher/editor/${res.id}`}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#3D172D] text-white text-[11px] font-bold"
+                    >
+                      Edit
+                    </Link>
+                    <Link
+                      to={`/teacher/activity/${res.id}`}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#FFF8F4] border border-[#E8DDE4] text-[11px] font-bold text-[#3D172D]"
+                    >
+                      <Radio className="w-3 h-3 text-[#FF319F]" />
+                      Open
+                    </Link>
+                  </div>
                 </div>
               ))}
             </div>
