@@ -18,6 +18,7 @@ import { gradeQuestionResponse } from '../../server/grading/index.js';
 import { toPublicQuestion, toPublicResource } from '../../server/serializers/resource.js';
 import { Resource } from '../../server/models/Resource.js';
 import { AccommodationProfile } from '../../server/models/AccommodationProfile.js';
+import { User } from '../../server/models/User.js';
 
 describe('Phase 3: Question-Type Registry, Grading, Answer-Key Stripping, Accommodations, Collections & Uploads', () => {
   const app = buildTestApp();
@@ -488,22 +489,112 @@ describe('Phase 3: Question-Type Registry, Grading, Answer-Key Stripping, Accomm
       .set('Authorization', `Bearer ${outsiderToken}`);
     expect(outsiderRead.status).toBe(403);
 
-    // Media upload endpoint + path traversal check
+    // Media upload endpoint: valid image bytes -> derives extension from verified MIME, requires auth on GET
+    const { token: studentToken, res: stuLogin } = await loginAgent(app, 'student@quizbee.com', 'Student@123');
+
     const uploadRes = await request(app)
       .post('/api/uploads')
       .set('Authorization', `Bearer ${teacherToken}`)
-      .attach('file', Buffer.from('89504e470d0a1a0a', 'hex'), {
-        filename: 'diagram.png',
+      .attach('file', Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'), {
+        filename: 'evil.html',
         contentType: 'image/png',
       });
     expect(uploadRes.status).toBe(201);
-    expect(uploadRes.body.url).toMatch(/^\/api\/uploads\/upl_/);
+    expect(uploadRes.body.url).toMatch(/^\/api\/uploads\/upl_[a-z0-9_-]+\.png$/i);
 
-    const fetchUploaded = await request(app).get(uploadRes.body.url);
-    expect(fetchUploaded.status).toBe(200);
-    expect(fetchUploaded.headers['x-content-type-options']).toBe('nosniff');
+    // Unauthenticated GET is refused (401)
+    const anonFetch = await request(app).get(uploadRes.body.url);
+    expect(anonFetch.status).toBe(401);
 
-    const traversal = await request(app).get('/api/uploads/..%2F..%2Fpackage.json');
+    // Authenticated same-school teacher reads cleanly with explicit Content-Type and nosniff
+    const authFetch = await request(app)
+      .get(uploadRes.body.url)
+      .set('Authorization', `Bearer ${teacherToken}`);
+    expect(authFetch.status).toBe(200);
+    expect(authFetch.headers['content-type']).toMatch(/^image\/png/);
+    expect(authFetch.headers['x-content-type-options']).toBe('nosniff');
+
+    // Cross-tenant teacher is blocked from reading another school's upload (403)
+    const crossTenantFetch = await request(app)
+      .get(uploadRes.body.url)
+      .set('Authorization', `Bearer ${outsiderToken}`);
+    expect(crossTenantFetch.status).toBe(403);
+
+    // Stored XSS test: .html or <script> payload spoofed as image/png is rejected (400)
+    const xssUpload = await request(app)
+      .post('/api/uploads')
+      .set('Authorization', `Bearer ${teacherToken}`)
+      .attach('file', Buffer.from('<html><script>alert(localStorage.getItem("token"))</script></html>'), {
+        filename: 'xss.html',
+        contentType: 'image/png',
+      });
+    expect(xssUpload.status).toBe(400);
+
+    // Non-media PDF is served strictly as Content-Disposition: attachment
+    const pdfUpload = await request(app)
+      .post('/api/uploads')
+      .set('Authorization', `Bearer ${teacherToken}`)
+      .attach('file', Buffer.from('%PDF-1.4\n%test'), {
+        filename: 'handout.pdf',
+        contentType: 'application/pdf',
+      });
+    expect(pdfUpload.status).toBe(201);
+    const pdfGet = await request(app)
+      .get(pdfUpload.body.url)
+      .set('Authorization', `Bearer ${teacherToken}`);
+    expect(pdfGet.status).toBe(200);
+    expect(pdfGet.headers['content-disposition']).toMatch(/^attachment;/);
+
+    // Student submission upload: blocked to unrelated student, accessible to owner, revoked after user deletion
+    const stuUpload = await request(app)
+      .post('/api/uploads')
+      .set('Authorization', `Bearer ${studentToken}`)
+      .attach('file', Buffer.from('89504e470d0a1a0a', 'hex'), {
+        filename: 'sketch.png',
+        contentType: 'image/png',
+      });
+    expect(stuUpload.status).toBe(201);
+    const selfStudentReg = await request(app).post('/api/auth/register').send({
+      name: 'Other Stu',
+      email: 'other.stu@ext.edu',
+      password: 'Password@123',
+      role: 'student',
+    });
+    expect(
+      (
+        await request(app)
+          .get(stuUpload.body.url)
+          .set('Authorization', `Bearer ${selfStudentReg.body.token}`)
+      ).status
+    ).toBe(403);
+
+    await User.deleteOne({ id: stuLogin.body.user.id });
+    expect(
+      (
+        await request(app)
+          .get(stuUpload.body.url)
+          .set('Authorization', `Bearer ${teacherToken}`)
+      ).status
+    ).toBe(404);
+
+    // Path traversal blocked
+    const traversal = await request(app)
+      .get('/api/uploads/..%2F..%2Fpackage.json')
+      .set('Authorization', `Bearer ${teacherToken}`);
     expect([400, 404]).toContain(traversal.status);
+
+    // Deeply nested / oversized math expression fails gracefully without crashing
+    const deepExpr = '('.repeat(60) + '1+1' + ')'.repeat(60);
+    const deepMathGrade = gradeQuestionResponse(
+      {
+        id: 'q_deep',
+        type: 'math_response',
+        points: 100,
+        answerKey: { acceptedExpressions: ['2'] },
+      },
+      { mathExpression: deepExpr }
+    );
+    expect(deepMathGrade.correct).toBe(false);
+    expect(deepMathGrade.credit).toBe(0);
   });
 });

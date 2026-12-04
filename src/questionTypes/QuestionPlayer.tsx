@@ -4,6 +4,7 @@ import { QUESTION_TYPE_REGISTRY } from './registry';
 import type { QuestionPlayerProps } from './_shared/types';
 import { useAccommodations } from '../accommodations/AccommodationProvider';
 import { KatexFormula } from '../components/math/KatexFormula';
+import { SecureMedia } from '../components/common/SecureMedia';
 
 export const QuestionPlayer: React.FC<QuestionPlayerProps & { showPrompt?: boolean }> = ({
   question,
@@ -41,13 +42,11 @@ export const QuestionPlayer: React.FC<QuestionPlayerProps & { showPrompt?: boole
 
       {mediaUrl && (
         <div className="rounded-2xl overflow-hidden border border-current/15 bg-black/20 p-2 flex justify-center">
-          {/\.(mp4|webm)$/i.test(mediaUrl) ? (
-            <video src={mediaUrl} controls className="max-h-56 rounded-xl" />
-          ) : /\.(mp3|wav|ogg)$/i.test(mediaUrl) ? (
-            <audio src={mediaUrl} controls className="w-full" />
-          ) : (
-            <img src={mediaUrl} alt={question.media?.alt || 'Question media'} className="max-h-56 rounded-xl object-contain" />
-          )}
+          <SecureMedia
+            src={mediaUrl}
+            alt={question.media?.alt || 'Question media'}
+            className="max-h-56 rounded-xl object-contain"
+          />
         </div>
       )}
 

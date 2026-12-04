@@ -1,11 +1,15 @@
 import { validateQuestionPayload } from '../../shared/questionTypes.ts';
 import { baseNormalizeQuestion, defaultToPublic, extractSubmissionResponse, stripOptionSecrets } from './shared.js';
 
+const MAX_EXPR_LENGTH = 300;
+const MAX_TOKENS = 120;
+const MAX_AST_DEPTH = 25;
+
 // Safe recursive-descent arithmetic/algebraic expression evaluator (no eval/Function)
 function normalizeMathSyntax(raw) {
-  let s = String(raw || '').trim();
-  if (!s) return '';
-  s = s.replace(/\\left|\\right|\$/g, '');
+  const src = String(raw || '').trim();
+  if (!src || src.length > MAX_EXPR_LENGTH) return '';
+  let s = src.replace(/\\left|\\right|\$/g, '');
   // Convert \frac{a}{b} (iteratively for simple nested braces)
   for (let i = 0; i < 4; i++) {
     s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '(($1)/($2))');
@@ -19,17 +23,20 @@ function normalizeMathSyntax(raw) {
     .replace(/\}/g, ')')
     .replace(/\s+/g, '');
 
+  if (s.length > MAX_EXPR_LENGTH) return '';
+
   // Insert implicit multiplication: 2x -> 2*x, 2( -> 2*(, )( -> )*(, x( -> x*(, )x -> )*x
   s = s
     .replace(/(\d)([a-zA-Z(])/g, '$1*$2')
     .replace(/\)([a-zA-Z0-9(])/g, ')*$1');
-  return s;
+  return s.length <= MAX_EXPR_LENGTH ? s : '';
 }
 
 function tokenizeMath(expr) {
   const tokens = [];
   let i = 0;
   while (i < expr.length) {
+    if (tokens.length >= MAX_TOKENS) return null;
     const ch = expr[i];
     if (/\d|\./.test(ch)) {
       let num = ch;
@@ -81,51 +88,56 @@ function evalExpression(expr, vars) {
   const peek = () => tokens[pos];
   const consume = () => tokens[pos++];
 
-  function parseExpr() {
-    let left = parseTerm();
+  function parseExpr(depth = 0) {
+    if (depth > MAX_AST_DEPTH) return NaN;
+    let left = parseTerm(depth + 1);
     while (peek()?.type === 'op' && (peek().value === '+' || peek().value === '-')) {
       const op = consume().value;
-      const right = parseTerm();
+      const right = parseTerm(depth + 1);
       left = op === '+' ? left + right : left - right;
     }
     return left;
   }
 
-  function parseTerm() {
-    let left = parsePower();
+  function parseTerm(depth = 0) {
+    if (depth > MAX_AST_DEPTH) return NaN;
+    let left = parsePower(depth + 1);
     while (peek()?.type === 'op' && (peek().value === '*' || peek().value === '/')) {
       const op = consume().value;
-      const right = parsePower();
+      const right = parsePower(depth + 1);
       left = op === '*' ? left * right : left / right;
     }
     return left;
   }
 
-  function parsePower() {
-    const base = parseUnary();
+  function parsePower(depth = 0) {
+    if (depth > MAX_AST_DEPTH) return NaN;
+    const base = parseUnary(depth + 1);
     if (peek()?.type === 'op' && peek().value === '^') {
       consume();
-      const exp = parsePower();
+      const exp = parsePower(depth + 1);
       return Math.pow(base, exp);
     }
     return base;
   }
 
-  function parseUnary() {
+  function parseUnary(depth = 0) {
+    if (depth > MAX_AST_DEPTH) return NaN;
     if (peek()?.type === 'op' && (peek().value === '+' || peek().value === '-')) {
       const op = consume().value;
-      const val = parseUnary();
+      const val = parseUnary(depth + 1);
       return op === '-' ? -val : val;
     }
-    return parsePrimary();
+    return parsePrimary(depth + 1);
   }
 
-  function parsePrimary() {
+  function parsePrimary(depth = 0) {
+    if (depth > MAX_AST_DEPTH) return NaN;
     const tok = consume();
     if (!tok) return NaN;
     if (tok.type === 'num') return tok.value;
     if (tok.type === 'paren' && tok.value === '(') {
-      const inner = parseExpr();
+      const inner = parseExpr(depth + 1);
       if (consume()?.value !== ')') return NaN;
       return inner;
     }
@@ -134,7 +146,7 @@ function evalExpression(expr, vars) {
       if (tok.value === 'e') return Math.E;
       if (peek()?.value === '(') {
         consume();
-        const arg = parseExpr();
+        const arg = parseExpr(depth + 1);
         if (consume()?.value !== ')') return NaN;
         if (tok.value === 'sqrt') return Math.sqrt(arg);
         if (tok.value === 'abs') return Math.abs(arg);
@@ -151,7 +163,7 @@ function evalExpression(expr, vars) {
     return NaN;
   }
 
-  const res = parseExpr();
+  const res = parseExpr(0);
   return pos === tokens.length ? res : NaN;
 }
 

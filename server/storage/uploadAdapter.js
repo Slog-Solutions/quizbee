@@ -8,13 +8,12 @@ export class LocalUploadAdapter {
     fs.mkdirSync(this.uploadDir, { recursive: true });
   }
 
-  async putObject({ originalName, buffer, mimeType }) {
-    const ext = path
-      .extname(String(originalName || ''))
-      .toLowerCase()
-      .replace(/[^a-z0-9.]/g, '');
-    const safeExt = ext && ext.length <= 8 ? ext : '.bin';
-    const filename = `upl_${Date.now().toString(36)}_${nanoid(8)}${safeExt}`;
+  async putObject({ buffer, mimeType, extension }) {
+    const cleanExt = String(extension || '').toLowerCase();
+    if (!/^\.[a-z0-9]{2,5}$/.test(cleanExt)) {
+      throw new Error('Verified file extension is required');
+    }
+    const filename = `upl_${Date.now().toString(36)}_${nanoid(10)}${cleanExt}`;
     const fullPath = path.join(this.uploadDir, filename);
     await fs.promises.writeFile(fullPath, buffer);
     return {
@@ -56,7 +55,9 @@ export class S3UploadAdapterStub {
   }
 
   async putObject() {
-    throw new Error('S3 upload adapter is configured as an interface stub in Phase 3; use local storage adapter.');
+    throw new Error(
+      'S3 upload adapter is configured as an interface stub in Phase 3; use local storage adapter.'
+    );
   }
 
   getPublicUrl(key) {

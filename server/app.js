@@ -73,6 +73,14 @@ export function createApp() {
     message: { error: 'Too Many Requests', message: 'Too many requests. Please try again later.' },
   });
 
+  const uploadLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: isTest ? 500 : 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too Many Requests', message: 'Upload rate limit exceeded. Please try again later.' },
+  });
+
   if (!isTest) {
     app.use((req, res, next) => {
       const start = Date.now();
@@ -124,7 +132,7 @@ export function createApp() {
   app.use('/api/demo-requests', demoRequestRoutes);
   app.use('/api/standards', standardRoutes);
   app.use('/api/student', studentRoutes);
-  app.use('/api/uploads', uploadRoutes);
+  app.use('/api/uploads', uploadLimiter, uploadRoutes);
   app.use('/api/collections', collectionRoutes);
 
   app.use('/api', (req, res) => {
