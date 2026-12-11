@@ -1,5 +1,5 @@
+import '../config/env.js';
 import mongoose from 'mongoose';
-import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { Organization } from '../models/Organization.js';
@@ -10,8 +10,6 @@ import { Group } from '../models/Group.js';
 import { Session } from '../models/Session.js';
 import { Report } from '../models/Report.js';
 import { Assignment } from '../models/Assignment.js';
-
-dotenv.config();
 
 /**
  * Idempotent v2 tenancy migration:

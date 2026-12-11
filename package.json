@@ -8,6 +8,7 @@
     "dev:client": "vite",
     "dev:server": "tsx watch server/index.js",
     "server": "tsx server/index.js",
+    "seed": "tsx server/scripts/seed.js",
     "client": "vite",
     "build": "tsc && vite build",
     "typecheck": "tsc --noEmit",

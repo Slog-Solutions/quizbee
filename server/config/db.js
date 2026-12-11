@@ -1,5 +1,5 @@
+import './env.js';
 import mongoose from 'mongoose';
-import dotenv from 'dotenv';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -32,8 +32,6 @@ import {
   SEED_SESSIONS,
   SEED_REPORTS,
 } from '../data/seedData.js';
-
-dotenv.config();
 
 let isConnected = false;
 let memoryServer = null;

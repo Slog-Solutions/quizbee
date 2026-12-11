@@ -1,11 +1,9 @@
+import './config/env.js';
 import http from 'http';
-import dotenv from 'dotenv';
 import { Server as SocketIOServer } from 'socket.io';
 import { createApp, ALLOWED_ORIGINS } from './app.js';
 import { connectDB } from './config/db.js';
 import { initSessionSocket } from './sockets/sessionSocket.js';
-
-dotenv.config();
 
 const PORT = process.env.PORT || 5000;
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
