@@ -12,6 +12,7 @@ export const uploadRepo = {
   },
 
   async countRecentByOwner(ownerId, sinceDate) {
+    if (!ownerId) return 0;
     return UploadAsset.countDocuments({
       ownerId,
       createdAt: { $gte: sinceDate },
@@ -19,6 +20,7 @@ export const uploadRepo = {
   },
 
   async deleteByFilename(filename) {
+    if (!filename) return null;
     return UploadAsset.findOneAndDelete({ filename }, { lean: true });
   },
 };
