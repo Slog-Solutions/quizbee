@@ -1,5 +1,4 @@
 node_modules
-dist
 dist-ssr
 *.local
 .env
@@ -10,5 +9,5 @@ server/.env
 .tmp-mongo
 .tmp-win
 .npm-cache
-uploads
+
 
