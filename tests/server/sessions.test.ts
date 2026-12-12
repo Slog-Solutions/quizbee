@@ -610,4 +610,22 @@ describe('Phase 1: Grading, PlayerToken Security, Real Reports & Socket Room Iso
       await new Promise<void>((resolve) => io.close(() => resolve()));
     }
   });
+
+  it('always returns a participants object on newly created sessions and host GET /api/sessions/:code', async () => {
+    const { token: trainerToken } = await loginAgent(app, 'trainer@quizbee.com', 'Trainer@123');
+    const createRes = await request(app)
+      .post('/api/sessions')
+      .set('Authorization', `Bearer ${trainerToken}`)
+      .send({ resourceId: 'res_sec_2026', mode: 'live_instructor' });
+
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.participants).toEqual({});
+
+    const hostGet = await request(app)
+      .get(`/api/sessions/${createRes.body.joinCode}`)
+      .set('Authorization', `Bearer ${trainerToken}`);
+
+    expect(hostGet.status).toBe(200);
+    expect(hostGet.body.participants).toEqual({});
+  });
 });

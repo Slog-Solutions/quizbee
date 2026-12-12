@@ -199,7 +199,7 @@ export const DashboardPage: React.FC = () => {
                             {sess.resourceTitle}
                           </h4>
                           <p className="text-[11px] text-[#756873]">
-                            Host: {sess.hostName} • {Object.keys(sess.participants).length} participants joined
+                            Host: {sess.hostName} • {Object.keys(sess.participants || {}).length} participants joined
                           </p>
                         </div>
 

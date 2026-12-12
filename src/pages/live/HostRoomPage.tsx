@@ -57,7 +57,7 @@ export const HostRoomPage: React.FC = () => {
   useEffect(() => {
     if (!activeSession || activeSession.status !== 'in_progress') return;
 
-    const currentQ = activeResource?.questions[activeSession.currentQuestionIndex];
+    const currentQ = activeResource?.questions?.[activeSession.currentQuestionIndex];
     const initialTime = currentQ?.timeLimitSeconds || 30;
     setTimeLeft(initialTime);
 
@@ -100,13 +100,14 @@ export const HostRoomPage: React.FC = () => {
     );
   }
 
-  const participantsList = Object.values(activeSession.participants);
-  const currentQuestion = activeResource.questions[activeSession.currentQuestionIndex];
-  const totalQuestions = activeResource.questions.length;
+  const participantsList = Object.values(activeSession.participants || {});
+  const questions = activeResource.questions || [];
+  const currentQuestion = questions[activeSession.currentQuestionIndex];
+  const totalQuestions = questions.length;
 
   // Count how many participants answered current question
   const answeredCount = participantsList.filter(
-    (p) => currentQuestion && p.answers[currentQuestion.id]
+    (p) => currentQuestion && p.answers?.[currentQuestion.id]
   ).length;
 
   const handleCopyLink = () => {
@@ -123,7 +124,7 @@ export const HostRoomPage: React.FC = () => {
   };
 
   const handleNextQuestion = () => {
-    void advanceSessionQuestion(activeSession.joinCode, activeResource.questions.length);
+    void advanceSessionQuestion(activeSession.joinCode, questions.length);
   };
 
   const handleEndSession = async () => {
@@ -136,7 +137,7 @@ export const HostRoomPage: React.FC = () => {
   };
 
   // Sorted leaderboard
-  const sortedLeaderboard = [...participantsList].sort((a, b) => b.score - a.score);
+  const sortedLeaderboard = [...participantsList].sort((a, b) => (b.score || 0) - (a.score || 0));
 
   return (
     <div className="min-h-screen flex flex-col bg-[#21151E] text-white selection:bg-[#FF319F]">
@@ -344,7 +345,7 @@ export const HostRoomPage: React.FC = () => {
             ) : (
               /* ANSWER CHOICES GRID */
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {currentQuestion.options.map((opt, oIdx) => {
+                {(currentQuestion.options || []).map((opt, oIdx) => {
                   const bgColors = [
                     'bg-rose-900/40 border-rose-500/40 hover:bg-rose-900/60',
                     'bg-blue-900/40 border-blue-500/40 hover:bg-blue-900/60',

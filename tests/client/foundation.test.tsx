@@ -11,6 +11,7 @@ import { AuthProvider, useAuth } from '../../src/context/AuthContext';
 import { ToastProvider } from '../../src/context/ToastContext';
 import { apiRequest, setAuthToken, refreshAccessToken } from '../../src/utils/api';
 import { PlayRoomPage } from '../../src/pages/live/PlayRoomPage';
+import { HostRoomPage } from '../../src/pages/live/HostRoomPage';
 
 const AuthInspector: React.FC = () => {
   const { currentUser, isAuthenticated } = useQuizbee();
@@ -324,6 +325,100 @@ describe('Phase 1: Client Auth Isolation, Signup Update & Invite Route', () => {
 
       await waitFor(() => {
         expect(screen.getByText('Session Not Found')).toBeTruthy();
+      });
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('HostRoomPage renders cleanly even when session.participants is missing or undefined', async () => {
+    setAuthToken('valid_token_host');
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/auth/me')) {
+        return new Response(
+          JSON.stringify({
+            authenticated: true,
+            user: {
+              id: 'usr_trainer_1',
+              name: 'Marcus Trainer',
+              email: 'trainer@quizbee.com',
+              avatar: '',
+              role: 'trainer',
+              organizationId: 'org_acme',
+              organizationName: 'Acme',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/api/sessions/J5PQRX')) {
+        return new Response(
+          JSON.stringify({
+            id: 'sess_j5pqrx',
+            joinCode: 'J5PQRX',
+            resourceId: 'res_pub_1',
+            resourceTitle: 'Host Crash Regression Quiz',
+            resourceType: 'quiz',
+            hostId: 'usr_trainer_1',
+            hostName: 'Marcus Trainer',
+            mode: 'live_instructor',
+            status: 'waiting',
+            currentQuestionIndex: 0,
+            showQuestionAnswers: false,
+            showLeaderboard: false,
+            // Intentionally omit `participants` to simulate unmigrated MongoDB lean docs
+            settings: { shuffleQuestions: false, shuffleOptions: true, showMemesAndSounds: true, timerMultiplier: 1 },
+            createdAt: new Date().toISOString(),
+            resource: {
+              id: 'res_pub_1',
+              title: 'Host Crash Regression Quiz',
+              description: '',
+              type: 'quiz',
+              ownerId: 'usr_trainer_1',
+              ownerName: 'Marcus Trainer',
+              organizationId: 'org_acme',
+              status: 'published',
+              tags: [],
+              createdAt: '',
+              updatedAt: '',
+              estimatedMinutes: 5,
+              questions: [
+                {
+                  id: 'q_1',
+                  type: 'multiple_choice',
+                  prompt: 'First Host Question',
+                  points: 100,
+                  timeLimitSeconds: 30,
+                  options: [{ id: 'o1', text: 'Option A', isCorrect: true }],
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as any;
+
+    try {
+      const qc = createQuizbeeQueryClient();
+      render(
+        <QueryClientProvider client={qc}>
+          <QuizbeeProvider>
+            <MemoryRouter initialEntries={['/host/J5PQRX']}>
+              <Routes>
+                <Route path="/host/:sessionId" element={<HostRoomPage />} />
+              </Routes>
+            </MemoryRouter>
+          </QuizbeeProvider>
+        </QueryClientProvider>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('Host Crash Regression Quiz')).toBeTruthy();
+        expect(screen.getByText('Joined Participants (0)')).toBeTruthy();
       });
     } finally {
       global.fetch = originalFetch;

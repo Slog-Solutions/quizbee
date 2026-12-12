@@ -11,6 +11,7 @@ import { hasPermission } from '../../shared/permissions.ts';
 
 const buildHostView = (session, resource) => ({
   ...session,
+  participants: session.participants || {},
   resource: resource ? toPublicResource(resource, { includeAnswerKey: true }) : null,
 });
 

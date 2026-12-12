@@ -100,7 +100,7 @@ export const SessionsPage: React.FC = () => {
             <div className="space-y-4">
               {sessionsList.map((session) => {
                 const isLive = session.status !== 'completed';
-                const participantsCount = Object.keys(session.participants).length;
+                const participantsCount = Object.keys(session.participants || {}).length;
 
                 return (
                   <div

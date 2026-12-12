@@ -51,7 +51,7 @@ const SessionSchema = new mongoose.Schema(
     startedAt: { type: String },
     endedAt: { type: String },
   },
-  { timestamps: true }
+  { timestamps: true, minimize: false }
 );
 
 export const Session = mongoose.models.Session || mongoose.model('Session', SessionSchema);

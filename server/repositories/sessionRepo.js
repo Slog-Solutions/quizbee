@@ -2,36 +2,48 @@ import { Session } from '../models/Session.js';
 
 const hasUnsafeKey = (val) => /[.$]/.test(String(val || ''));
 
+const normalizeSession = (doc) => {
+  if (!doc) return doc;
+  return {
+    ...doc,
+    participants: doc.participants || {},
+  };
+};
+
 export const sessionRepo = {
   async findAll(filter = {}) {
-    return Session.find(filter, '-__v').sort({ createdAt: -1 }).lean();
+    const docs = await Session.find(filter, '-__v').sort({ createdAt: -1 }).lean();
+    return docs.map(normalizeSession);
   },
 
   async findByCodeOrId(codeOrId) {
     const clean = String(codeOrId || '').trim().toUpperCase();
-    return Session.findOne({ $or: [{ joinCode: clean }, { id: codeOrId }] }, '-__v').lean();
+    const doc = await Session.findOne({ $or: [{ joinCode: clean }, { id: codeOrId }] }, '-__v').lean();
+    return normalizeSession(doc);
   },
 
   async create(data) {
     const doc = await Session.create(data);
-    return doc.toObject();
+    return normalizeSession(doc.toObject());
   },
 
   async saveSession(sessionObj) {
-    return Session.findOneAndUpdate(
+    const doc = await Session.findOneAndUpdate(
       { joinCode: sessionObj.joinCode },
       { $set: sessionObj },
       { returnDocument: 'after', upsert: true, lean: true }
     );
+    return normalizeSession(doc);
   },
 
   async updateFields(joinCode, updates) {
     const clean = String(joinCode || '').trim().toUpperCase();
-    return Session.findOneAndUpdate(
+    const doc = await Session.findOneAndUpdate(
       { joinCode: clean },
       { $set: updates },
       { returnDocument: 'after', lean: true }
     );
+    return normalizeSession(doc);
   },
 
   /**
@@ -40,11 +52,12 @@ export const sessionRepo = {
   async upsertParticipant(joinCode, pid, participantObj) {
     if (hasUnsafeKey(pid)) throw new Error('Invalid participantId');
     const clean = String(joinCode || '').trim().toUpperCase();
-    return Session.findOneAndUpdate(
+    const doc = await Session.findOneAndUpdate(
       { joinCode: clean },
       { $set: { [`participants.${pid}`]: participantObj } },
       { returnDocument: 'after', lean: true }
     );
+    return normalizeSession(doc);
   },
 
   /**
@@ -62,7 +75,7 @@ export const sessionRepo = {
       throw new Error('Invalid participantId or questionId');
     }
     const clean = String(joinCode || '').trim().toUpperCase();
-    return Session.findOneAndUpdate(
+    const doc = await Session.findOneAndUpdate(
       {
         joinCode: clean,
         status: 'in_progress',
@@ -82,5 +95,6 @@ export const sessionRepo = {
       },
       { returnDocument: 'after', lean: true }
     );
+    return normalizeSession(doc);
   },
 };

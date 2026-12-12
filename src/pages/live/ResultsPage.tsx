@@ -79,7 +79,7 @@ export const ResultsPage: React.FC = () => {
     );
   }
 
-  const participantsList = Object.values(session.participants).sort((a, b) => b.score - a.score);
+  const participantsList = Object.values(session.participants || {}).sort((a, b) => (b.score || 0) - (a.score || 0));
   const myRank = participantsList.findIndex((p) => p.id === participant.id) + 1;
 
   const handleDownloadCertificate = () => {
@@ -268,8 +268,8 @@ Verification ID: QZ-${Math.random().toString(36).substring(2, 10).toUpperCase()}
           </h3>
 
           <div className="space-y-3">
-            {resource.questions.map((q, idx) => {
-              const answer = participant.answers[q.id];
+            {(resource.questions || []).map((q, idx) => {
+              const answer = participant.answers?.[q.id];
               const isCorrect = answer ? answer.isCorrect : true;
 
               return (
