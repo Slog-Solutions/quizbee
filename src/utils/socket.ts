@@ -8,7 +8,7 @@ export const getSocket = (): Socket => {
   const playerToken = getPlayerToken();
 
   if (!socketInstance) {
-    socketInstance = io('/', {
+    socketInstance = io(import.meta.env.VITE_SOCKET_URL || '/', {
       autoConnect: true,
       transports: ['websocket', 'polling'],
       withCredentials: true,
