@@ -1,142 +1,147 @@
-import React from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Award, Download, CheckCircle2, ClipboardCheck } from 'lucide-react';
 import { useQuizbee } from '../../context/QuizbeeContext';
-import { Logo } from '../../components/common/Logo';
-import {
-  Award,
-  Download,
-  CheckCircle2,
-  Calendar,
-  Sparkles,
-  ArrowLeft,
-} from 'lucide-react';
+import { apiRequest } from '../../utils/api';
+import type { AssignmentItem, AttemptItem } from '../../types';
 
 export const LearnerHistoryPage: React.FC = () => {
   const { currentUser, addToast } = useQuizbee();
+  const [attempts, setAttempts] = useState<AttemptItem[]>([]);
+  const [assignments, setAssignments] = useState<AssignmentItem[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  const completedCertificates = [
-    {
-      id: 'cert_1',
-      title: 'SOC 2 Type II & Cybersecurity Fundamentals (2026)',
-      score: '98%',
-      date: 'Nov 10, 2026',
-      badge: 'Security Champion 🛡️',
-      code: 'QZ-SEC-9921',
-    },
-    {
-      id: 'cert_2',
-      title: 'Enterprise Solution Selling & Objection Handling',
-      score: '92%',
-      date: 'Oct 28, 2026',
-      badge: 'Commercial Master ⚡',
-      code: 'QZ-SLS-4412',
-    },
-    {
-      id: 'cert_3',
-      title: 'Acme Cultural Values & Global Asynchronous Guidelines',
-      score: '100%',
-      date: 'Sep 15, 2026',
-      badge: 'Core Culture Leader 🐝',
-      code: 'QZ-ONB-1082',
-    },
-  ];
+  useEffect(() => {
+    apiRequest<{ attempts?: AttemptItem[]; assignments?: AssignmentItem[] }>('/api/learn/dashboard')
+      .then((res) => {
+        if (res.ok && res.data) {
+          setAttempts(res.data.attempts || []);
+          setAssignments(res.data.assignments || []);
+        }
+      })
+      .finally(() => setLoading(false));
+  }, []);
 
-  const handleDownload = (cert: { title: string; score: string; date: string; badge: string; code: string }) => {
-    const content = `QUIZBEE ENTERPRISE CERTIFICATE OF COMPLETION\n\nAwarded To: ${currentUser?.name || 'Learner'}\nOrganization: ${currentUser?.organizationName || 'Quizbee'}\nCourse/Module: ${cert.title}\nScore: ${cert.score}\nBadge: ${cert.badge}\nCompleted: ${cert.date}\nVerification ID: ${cert.code}\n`;
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const completedAssignments = assignments.filter((a) => a.status === 'completed');
+  const avgAccuracy = attempts.length
+    ? Math.round(attempts.reduce((sum, a) => sum + (a.accuracyPercent || 0), 0) / attempts.length)
+    : completedAssignments.length
+    ? Math.round(
+        completedAssignments.reduce((sum, a) => sum + (a.scorePercent || 0), 0) /
+          completedAssignments.length
+      )
+    : 0;
+
+  const handleDownloadSummary = (item: { title: string; score: number; accuracy: number; date: string; id: string }) => {
+    const content = [
+      'QUIZBEE ACADEMIC COMPLETION SUMMARY',
+      '',
+      `Student: ${currentUser?.name || 'Learner'}`,
+      `Institution: ${currentUser?.organizationName || 'Campus'}`,
+      `Activity: ${item.title}`,
+      `Score: ${item.score} pts (${item.accuracy}% accuracy)`,
+      `Date: ${new Date(item.date).toLocaleString()}`,
+      `Record ID: ${item.id}`,
+    ].join('\n');
+
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${cert.code}_Certificate.txt`;
-    a.click();
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Quizbee_Record_${item.id}.txt`;
+    link.click();
     URL.revokeObjectURL(url);
+
     addToast({
+      title: 'Summary Downloaded',
+      message: `Saved completion record for "${item.title}".`,
       type: 'success',
-      title: 'Certificate Downloaded',
-      message: `Downloaded verified diploma for "${cert.title}"`,
     });
   };
 
   return (
-    <div className="min-h-screen bg-[#FFF8F4] flex flex-col justify-between">
-      <header className="h-16 bg-white border-b border-[#E8DDE4] px-4 sm:px-8 flex items-center justify-between shrink-0">
+    <div className="p-4 sm:p-8 max-w-4xl mx-auto space-y-6">
+      <div className="bg-white rounded-3xl border border-[#E8DDE4] p-6 sm:p-8 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
-          <Link to="/learn" className="p-2 rounded-xl text-[#756873] hover:text-[#3D172D]">
-            <ArrowLeft className="w-5 h-5" />
-          </Link>
-          <Logo size="sm" />
-        </div>
-        <Link to="/learn" className="text-xs font-bold text-[#FF319F] hover:underline">
-          Back to Portal
-        </Link>
-      </header>
-
-      <main className="flex-1 max-w-4xl w-full mx-auto p-4 sm:p-8 space-y-8">
-        <div className="bg-white rounded-3xl border border-[#E8DDE4] p-6 sm:p-8 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-[#FFF8F4] border border-[#FFC48A] flex items-center justify-center">
+            <Award className="w-6 h-6 text-[#FF319F]" />
+          </div>
           <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-[#FF319F]">
-              Official Learner Transcript
-            </span>
-            <h1 className="text-2xl font-black text-[#3D172D] mt-1">{currentUser?.name || 'Learner'}</h1>
+            <h1 className="text-xl font-black text-[#3D172D]">Academic History &amp; Grades</h1>
             <p className="text-xs text-[#756873]">
-              {currentUser?.jobTitle || 'Enterprise Learner'} • {currentUser?.organizationName || 'Quizbee'}
+              {currentUser?.name} • {currentUser?.organizationName || 'Quizbee Campus'}
             </p>
           </div>
-
-          <div className="flex items-center gap-3">
-            <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-center">
-              <p className="text-[10px] font-bold uppercase text-emerald-800">Earned Badges</p>
-              <p className="text-xl font-black text-emerald-600 font-mono">3 Badges</p>
-            </div>
-            <div className="p-3 rounded-2xl bg-[#FFF8F4] border border-[#FFC48A] text-center">
-              <p className="text-[10px] font-bold uppercase text-[#3D172D]">Avg Accuracy</p>
-              <p className="text-xl font-black text-[#FF319F] font-mono">96.6%</p>
-            </div>
-          </div>
         </div>
 
-        {/* Certificates List */}
-        <div className="space-y-4">
-          <h2 className="text-sm font-extrabold text-[#3D172D] uppercase tracking-wider">
-            Verified Certifications
-          </h2>
+        <div className="flex items-center gap-3">
+          <div className="px-4 py-2.5 rounded-2xl bg-[#FFF8F4] border border-[#E8DDE4] text-center">
+            <p className="text-[10px] font-bold uppercase text-[#756873]">Attempts</p>
+            <p className="text-lg font-black text-[#3D172D] font-mono">{attempts.length}</p>
+          </div>
+          <div className="px-4 py-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-center">
+            <p className="text-[10px] font-bold uppercase text-emerald-700">Avg Accuracy</p>
+            <p className="text-lg font-black text-emerald-800 font-mono">{avgAccuracy}%</p>
+          </div>
+        </div>
+      </div>
 
-          <div className="space-y-3">
-            {completedCertificates.map((cert) => (
-              <div
-                key={cert.id}
-                className="bg-white rounded-3xl border border-[#E8DDE4] p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-[#FF319F] transition-all"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-emerald-100 text-emerald-800">
-                      Verified ✓
-                    </span>
-                    <span className="text-xs font-bold text-[#FF319F]">{cert.badge}</span>
-                  </div>
-                  <h3 className="text-sm font-extrabold text-[#3D172D]">{cert.title}</h3>
-                  <p className="text-xs text-[#756873]">
-                    Completed on {cert.date} • Score: <strong>{cert.score}</strong> • ID: <span className="font-mono">{cert.code}</span>
-                  </p>
+      {loading ? (
+        <div className="p-10 text-center text-sm font-bold text-[#756873]">Loading grade history...</div>
+      ) : attempts.length === 0 && completedAssignments.length === 0 ? (
+        <div className="bg-white rounded-3xl border border-[#E8DDE4] p-12 text-center space-y-2">
+          <ClipboardCheck className="w-10 h-10 text-[#FF319F] mx-auto" />
+          <h2 className="font-display text-lg font-black text-[#3D172D]">No Graded Attempts Yet</h2>
+          <p className="text-xs text-[#756873]">
+            Complete a quiz, course module, or class assignment to see your verified scores here.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {attempts.map((att) => (
+            <div
+              key={att.id}
+              className="bg-white rounded-3xl border border-[#E8DDE4] p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            >
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-emerald-100 text-emerald-800 flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>{att.needsManualGrading ? 'Pending Teacher Review' : 'Graded'}</span>
+                  </span>
+                  <span className="text-xs font-bold text-[#FF319F]">{att.accuracyPercent}% Accuracy</span>
                 </div>
-
-                <button
-                  onClick={() => handleDownload(cert)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold bg-[#F5EFF2] hover:bg-[#E8DDE4] text-[#3D172D] shrink-0 transition-colors cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5 text-[#FF319F]" />
-                  <span>Download PDF Certificate</span>
-                </button>
+                <h3 className="text-sm font-extrabold text-[#3D172D]">
+                  {att.resourceTitle || att.resourceId}
+                </h3>
+                <p className="text-xs text-[#756873]">
+                  Score: <strong>{att.score} pts</strong> •{' '}
+                  {att.completedAt
+                    ? new Date(att.completedAt).toLocaleDateString()
+                    : att.createdAt
+                    ? new Date(att.createdAt).toLocaleDateString()
+                    : 'Recent'}
+                </p>
               </div>
-            ))}
-          </div>
-        </div>
-      </main>
 
-      <footer className="p-6 text-center text-xs text-[#756873]">
-        <p>© {new Date().getFullYear()} Quizbee Verified Credentials</p>
-      </footer>
+              <button
+                onClick={() =>
+                  handleDownloadSummary({
+                    id: att.id,
+                    title: att.resourceTitle || att.resourceId,
+                    score: att.score,
+                    accuracy: att.accuracyPercent,
+                    date: att.completedAt || att.createdAt || new Date().toISOString(),
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold bg-[#F5EFF2] hover:bg-[#E8DDE4] text-[#3D172D] shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[#FF319F]" />
+                <span>Download Summary</span>
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
-

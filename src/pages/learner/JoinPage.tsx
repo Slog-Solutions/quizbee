@@ -7,18 +7,27 @@ import { Hash, ArrowRight, QrCode, Sparkles, HelpCircle } from 'lucide-react';
 export const JoinPage: React.FC = () => {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
-  const { getSession } = useQuizbee();
+  const [checking, setChecking] = useState(false);
+  const { getSession, fetchSessionByCode } = useQuizbee();
   const navigate = useNavigate();
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = code.trim().toUpperCase();
     if (!clean) {
-      setError('Please enter a 6-digit session code');
+      setError('Please enter a 6-character session PIN');
       return;
     }
 
-    const session = getSession(clean);
+    let session = getSession(clean);
+    if (!session) {
+      setChecking(true);
+      try {
+        session = (await fetchSessionByCode(clean)) || undefined;
+      } finally {
+        setChecking(false);
+      }
+    }
     if (!session) {
       setError(`No active session found with PIN "${clean}". Try "QUIZ88" or "BEE42".`);
       return;
@@ -36,7 +45,7 @@ export const JoinPage: React.FC = () => {
           to="/login"
           className="text-xs font-bold text-[#756873] hover:text-[#3D172D] transition-colors"
         >
-          Trainer / Admin Sign In →
+          Teacher / Admin Sign In →
         </Link>
       </header>
 
@@ -51,7 +60,7 @@ export const JoinPage: React.FC = () => {
               Join a Learning Activity
             </h1>
             <p className="text-xs text-[#756873]">
-              Enter the 6-character game PIN provided by your trainer or manager.
+              Enter the 6-character session PIN provided by your teacher or scan the classroom QR code.
             </p>
           </div>
 
@@ -78,9 +87,10 @@ export const JoinPage: React.FC = () => {
 
             <button
               type="submit"
-              className="w-full py-4 rounded-full text-sm font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] shadow-md shadow-[#FF319F]/30 hover:scale-[1.02] transition-all cursor-pointer flex items-center justify-center gap-2"
+              disabled={checking}
+              className="w-full py-4 rounded-full text-sm font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] shadow-md shadow-[#FF319F]/30 hover:scale-[1.02] transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
             >
-              <span>Enter Session</span>
+              <span>{checking ? 'Checking PIN...' : 'Enter Session'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
@@ -92,16 +102,18 @@ export const JoinPage: React.FC = () => {
             </p>
             <div className="flex items-center justify-center gap-2">
               <button
+                type="button"
                 onClick={() => setCode('QUIZ88')}
                 className="px-3 py-1.5 rounded-xl text-xs font-mono font-bold bg-[#FFF8F4] border border-[#FF319F]/40 text-[#FF319F] hover:bg-[#FF319F]/10 transition-colors"
               >
-                QUIZ88 (SOC 2 Live)
+                QUIZ88 (Biology Live)
               </button>
               <button
+                type="button"
                 onClick={() => setCode('BEE42')}
                 className="px-3 py-1.5 rounded-xl text-xs font-mono font-bold bg-[#FFF8F4] border border-[#FFC48A] text-[#3D172D] hover:bg-[#FFC48A]/20 transition-colors"
               >
-                BEE42 (Sales Sprints)
+                BEE42 (Campus Sprint)
               </button>
             </div>
           </div>
@@ -110,7 +122,7 @@ export const JoinPage: React.FC = () => {
 
       {/* Footer */}
       <footer className="p-6 text-center text-xs text-[#756873]">
-        <p>© {new Date().getFullYear()} Quizbee Enterprise Learning. Safe, secure, and authenticated.</p>
+        <p>© {new Date().getFullYear()} Quizbee School &amp; College Learning. Safe, secure, and authenticated.</p>
       </footer>
     </div>
   );

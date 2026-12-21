@@ -9,7 +9,9 @@ import { organizationRepo } from '../repositories/organizationRepo.js';
 import { refreshTokenRepo } from '../repositories/refreshTokenRepo.js';
 import { auditRepo } from '../repositories/auditRepo.js';
 import { authenticateToken, generateToken, verifyTokenValue } from '../middleware/auth.js';
-import { requirePermission, scopeFilter, canAccess, resolveTenantPlacement } from '../auth/rbac.js';
+import { requirePermission, scopeFilter, canAccess, resolveTenantPlacement, DEFAULT_ORG_ID } from '../auth/rbac.js';
+import { checkAndConsumeQuota, checkSubscriptionActive } from '../services/planService.js';
+import { sanitizeUser } from './authRoutes.js';
 import { ROLE_PORTAL } from '../../shared/roles.ts';
 import { ROLE_PERMISSIONS } from '../../shared/permissions.ts';
 
@@ -31,7 +33,7 @@ const generateClassJoinCode = () => {
 router.get('/code/:joinCode', async (req, res) => {
   const cls = await classRepo.findByJoinCode(req.params.joinCode);
   if (!cls) return res.status(404).json({ error: 'Class not found for this join code' });
-  const school = cls.schoolId ? await organizationRepo.findById(cls.schoolId) : null;
+  const org = cls.orgId ? await organizationRepo.findById(cls.orgId) : null;
   return res.json({
     id: cls.id,
     name: cls.name,
@@ -39,13 +41,13 @@ router.get('/code/:joinCode', async (req, res) => {
     gradeLevel: cls.gradeLevel,
     ownerName: cls.ownerName,
     joinCode: cls.joinCode,
-    schoolName: school?.name || 'Quizbee School',
+    schoolName: org?.name || 'Oakridge College & High School',
   });
 });
 
-// POST /api/classes/join-by-code (Student minor-friendly username/password signup OR signed-in enroll)
+// POST /api/classes/join-by-code (Learner class enrollment or minor-friendly username signup)
 router.post('/join-by-code', async (req, res) => {
-  const { joinCode, username, name, password, email, gradeLevel, isMinor = true } = req.body;
+  const { joinCode, username, name, password, email, gradeLevel, isMinor = false } = req.body;
   const cls = await classRepo.findByJoinCode(joinCode);
   if (!cls) return res.status(404).json({ error: 'Invalid class join code' });
 
@@ -59,20 +61,17 @@ router.post('/join-by-code', async (req, res) => {
   }
 
   if (userDoc) {
-    if (userDoc.status === 'Suspended') {
+    if (userDoc.status === 'Suspended' || userDoc.approvalStatus === 'suspended') {
       return res.status(403).json({ error: 'Forbidden: Account is suspended' });
     }
-    if (userDoc.role !== 'student') {
+    if (userDoc.role !== 'learner') {
       return res.status(403).json({
-        error: 'Forbidden: Only student accounts can join a class roster via class code',
+        error: 'Forbidden: Only learner accounts can enroll in a class via class code',
       });
     }
   }
 
-  const resolvedClassOrgId = cls.schoolId || cls.orgId;
-  if (!resolvedClassOrgId) {
-    return res.status(400).json({ error: 'Class is missing an organization scope' });
-  }
+  const resolvedClassOrgId = cls.orgId || DEFAULT_ORG_ID;
 
   if (!userDoc) {
     const cleanUsername = String(username || '').trim().toLowerCase();
@@ -96,20 +95,19 @@ router.post('/join-by-code', async (req, res) => {
       }
     }
 
-    const school = cls.schoolId ? await organizationRepo.findById(cls.schoolId) : null;
+    const org = await organizationRepo.findById(resolvedClassOrgId);
     userDoc = await userRepo.create({
-      id: `usr_stu_${nanoid(8)}`,
+      id: `usr_lrn_${nanoid(8)}`,
       username: cleanUsername || undefined,
       email: cleanEmail,
       name: String(name || cleanUsername || 'Student').slice(0, 80),
       password: String(password),
-      role: 'student',
+      role: 'learner',
+      approvalStatus: 'active',
       orgId: resolvedClassOrgId,
       organizationId: resolvedClassOrgId,
-      organizationName: school?.name || 'Quizbee School',
-      schoolIds: cls.schoolId ? [cls.schoolId] : [resolvedClassOrgId],
-      districtId: cls.districtId || school?.parentOrgId || undefined,
-      gradeLevel: gradeLevel || cls.gradeLevel || '8',
+      organizationName: org?.name || 'Oakridge College & High School',
+      gradeLevel: gradeLevel || cls.gradeLevel || '10',
       isMinor: Boolean(isMinor),
       authProvider: 'local',
       department: 'Student',
@@ -120,19 +118,6 @@ router.post('/join-by-code', async (req, res) => {
 
     await studentProfileRepo.upsertForUser(userDoc.id, { avatar: '🐝', coins: 100, xp: 0 });
     await accommodationRepo.upsertForUser(userDoc.id, {});
-  } else if (cls.schoolId && !(userDoc.schoolIds || []).includes(cls.schoolId)) {
-    const nextSchoolIds = [...new Set([...(userDoc.schoolIds || []), cls.schoolId])];
-    const updates = { schoolIds: nextSchoolIds };
-    if (String(userDoc.orgId || '').startsWith('org_stu_ind_')) {
-      const school = await organizationRepo.findById(cls.schoolId);
-      updates.orgId = cls.schoolId;
-      updates.organizationId = cls.schoolId;
-      if (school?.name) updates.organizationName = school.name;
-      if (cls.districtId || school?.parentOrgId) {
-        updates.districtId = cls.districtId || school?.parentOrgId;
-      }
-    }
-    userDoc = await userRepo.updateById(userDoc.id, updates);
   }
 
   const updatedClass = await classRepo.addStudentToRoster(cls.id, {
@@ -160,7 +145,7 @@ router.post('/join-by-code', async (req, res) => {
   });
 
   await auditRepo.record({
-    event: 'Student Joined Class',
+    event: 'Learner Joined Class',
     details: `${userDoc.name} joined class ${cls.name} (${cls.joinCode})`,
     actor: userDoc.email || userDoc.username || userDoc.id,
     actorRole: userDoc.role,
@@ -172,46 +157,45 @@ router.post('/join-by-code', async (req, res) => {
   return res.status(201).json({
     success: true,
     token,
-    user: userDoc,
+    user: sanitizeUser(userDoc),
     permissions: ROLE_PERMISSIONS[userDoc.role] || [],
-    rolePortal: ROLE_PORTAL[userDoc.role] || '/student',
+    rolePortal: ROLE_PORTAL[userDoc.role] || '/learn',
     class: updatedClass,
   });
 });
 
-// GET /api/classes (RBAC: class.read + strict tenant/ownership scoping)
+// GET /api/classes (RBAC: class.read + scoping)
 router.get('/', authenticateToken, requirePermission('class.read'), async (req, res) => {
   const filter = scopeFilter(req.scope, 'class');
   const classes = await classRepo.findAll(filter);
   return res.json(classes);
 });
 
-// GET /api/classes/:id (RBAC: class.read + single-doc canAccess -> 403 if outside scope)
+// GET /api/classes/:id
 router.get('/:id', authenticateToken, requirePermission('class.read'), async (req, res) => {
   const cls = await classRepo.findById(req.params.id);
   if (!cls) return res.status(404).json({ error: 'Class not found' });
   if (!canAccess(req.scope, cls, 'class')) {
-    return res.status(403).json({ error: 'Forbidden: Class belongs to another teacher or school' });
+    return res.status(403).json({ error: 'Forbidden: Class belongs to another teacher or institution' });
   }
   return res.json(cls);
 });
 
-// POST /api/classes (RBAC: class.manage + validated tenant placement)
+// POST /api/classes (RBAC: class.manage)
 router.post('/', authenticateToken, requirePermission('class.manage'), async (req, res) => {
-  const { name, subject = 'General', gradeLevel = '9', color = '#FF319F' } = req.body;
+  const { name, subject = 'General', gradeLevel = 'Undergraduate', color = '#FF319F' } = req.body;
   if (!name || !String(name).trim()) {
     return res.status(400).json({ error: 'Class name is required' });
   }
 
-  const placement = resolveTenantPlacement(req.scope, req.body, {
-    requireEducation: true,
-    requireSchool: true,
-  });
+  const placement = resolveTenantPlacement(req.scope, req.body);
   if (!placement.ok) {
     return res.status(placement.status).json({ error: placement.error });
   }
-  if (!placement.schoolId) {
-    return res.status(403).json({ error: 'Forbidden: A valid school scope is required to create a class' });
+
+  const quota = await checkAndConsumeQuota(placement.orgId, 'classes', 1);
+  if (!quota.ok) {
+    return res.status(quota.status).json({ error: quota.error, code: quota.code, subscription: quota.subscription });
   }
 
   const created = await classRepo.create({
@@ -223,9 +207,7 @@ router.post('/', authenticateToken, requirePermission('class.manage'), async (re
     ownerId: req.user.id,
     ownerName: req.user.name,
     coTeacherIds: [],
-    schoolId: placement.schoolId,
-    districtId: placement.districtId,
-    orgId: placement.schoolId,
+    orgId: placement.orgId,
     joinCode: generateClassJoinCode(),
     roster: [],
     source: 'manual',
@@ -235,23 +217,68 @@ router.post('/', authenticateToken, requirePermission('class.manage'), async (re
   return res.status(201).json(created);
 });
 
-// PATCH /api/classes/:id (RBAC: class.manage + ownership/scope check)
+// PATCH /api/classes/:id (RBAC: class.manage + ownership/admin check)
 router.patch('/:id', authenticateToken, requirePermission('class.manage'), async (req, res) => {
   const cls = await classRepo.findById(req.params.id);
   if (!cls) return res.status(404).json({ error: 'Class not found' });
   if (!canAccess(req.scope, cls, 'class')) {
     return res.status(403).json({ error: 'Forbidden: You cannot modify this class' });
   }
+  const activeSub = await checkSubscriptionActive(req.scope.orgId);
+  if (!activeSub.ok) {
+    return res.status(activeSub.status).json({ error: activeSub.error, code: activeSub.code, subscription: activeSub.subscription });
+  }
 
   const allowedUpdates = {};
   if (req.body.name !== undefined) allowedUpdates.name = String(req.body.name).trim();
   if (req.body.subject !== undefined) allowedUpdates.subject = req.body.subject;
   if (req.body.gradeLevel !== undefined) allowedUpdates.gradeLevel = req.body.gradeLevel;
+  if (req.body.color !== undefined) allowedUpdates.color = req.body.color;
   if (req.body.archived !== undefined) allowedUpdates.archived = Boolean(req.body.archived);
   if (Array.isArray(req.body.coTeacherIds)) allowedUpdates.coTeacherIds = req.body.coTeacherIds;
   if (req.body.regenerateJoinCode) allowedUpdates.joinCode = generateClassJoinCode();
 
   const updated = await classRepo.updateById(cls.id, allowedUpdates);
+  return res.json(updated);
+});
+
+// POST /api/classes/:id/roster (Teacher/Admin adds learner to class roster directly)
+router.post('/:id/roster', authenticateToken, requirePermission('class.manage'), async (req, res) => {
+  const cls = await classRepo.findById(req.params.id);
+  if (!cls) return res.status(404).json({ error: 'Class not found' });
+  if (!canAccess(req.scope, cls, 'class')) {
+    return res.status(403).json({ error: 'Forbidden: You cannot modify this class roster' });
+  }
+
+  const { userId, identifier } = req.body || {};
+  const targetUser = userId
+    ? await userRepo.findByIdSafe(userId)
+    : identifier
+    ? await userRepo.findByIdentifier(identifier)
+    : null;
+
+  if (!targetUser || targetUser.role !== 'learner') {
+    return res.status(404).json({ error: 'Learner account not found' });
+  }
+
+  const updated = await classRepo.addStudentToRoster(cls.id, {
+    userId: targetUser.id,
+    name: targetUser.name,
+    username: targetUser.username || undefined,
+    email: targetUser.email || undefined,
+    joinedAt: new Date().toISOString(),
+  });
+  return res.json(updated);
+});
+
+// DELETE /api/classes/:id/roster/:userId (Teacher/Admin removes learner from roster)
+router.delete('/:id/roster/:userId', authenticateToken, requirePermission('class.manage'), async (req, res) => {
+  const cls = await classRepo.findById(req.params.id);
+  if (!cls) return res.status(404).json({ error: 'Class not found' });
+  if (!canAccess(req.scope, cls, 'class')) {
+    return res.status(403).json({ error: 'Forbidden: You cannot modify this class roster' });
+  }
+  const updated = await classRepo.removeStudentFromRoster(cls.id, req.params.userId);
   return res.json(updated);
 });
 

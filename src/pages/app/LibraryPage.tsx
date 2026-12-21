@@ -57,8 +57,8 @@ export const LibraryPage: React.FC = () => {
         return <BookOpen className="w-4 h-4 text-indigo-600" />;
       case 'presentation':
         return <Sparkles className="w-4 h-4 text-purple-600" />;
-      case 'roleplay':
-        return <Radio className="w-4 h-4 text-amber-600" />;
+      case 'flashcards':
+        return <BookOpen className="w-4 h-4 text-amber-600" />;
       default:
         return <HelpCircle className="w-4 h-4 text-[#FF319F]" />;
     }
@@ -89,7 +89,7 @@ export const LibraryPage: React.FC = () => {
         <AppHeader
           onToggleSidebar={() => setMobileSidebarOpen(true)}
           title="Content Library"
-          subtitle="Explore, organize, and deliver company-wide training modules and quizzes."
+          subtitle="Explore, organize, and assign school & college quizzes, lessons, and flashcards."
         />
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-8">
@@ -144,9 +144,10 @@ export const LibraryPage: React.FC = () => {
               {[
                 { id: 'all', label: 'All Items' },
                 { id: 'quiz', label: 'Quizzes & Assessments' },
-                { id: 'lesson', label: 'Microlearning Lessons' },
+                { id: 'lesson', label: 'Guided Lessons' },
                 { id: 'presentation', label: 'Presentations' },
-                { id: 'roleplay', label: 'Simulations' },
+                { id: 'flashcards', label: 'Flashcards' },
+                { id: 'worksheet', label: 'Worksheets' },
               ].map((chip) => (
                 <button
                   key={chip.id}
@@ -234,7 +235,7 @@ export const LibraryPage: React.FC = () => {
                         {res.complianceRequired && (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-rose-600 text-white flex items-center gap-1">
                             <ShieldCheck className="w-3 h-3" />
-                            <span>Mandatory</span>
+                            <span>Required</span>
                           </span>
                         )}
                       </div>
@@ -289,7 +290,7 @@ export const LibraryPage: React.FC = () => {
                       <div className="pt-2 flex items-center justify-between gap-2 border-t border-[#F5EFF2]">
                         <div className="flex items-center gap-1">
                           <button
-                            onClick={() => navigate(`/trainer/editor/${res.id}`)}
+                            onClick={() => navigate(`/teacher/editor/${res.id}`)}
                             className="p-2 rounded-xl text-[#756873] hover:text-[#3D172D] hover:bg-[#F5EFF2] transition-colors"
                             title="Edit in Studio"
                           >
@@ -346,7 +347,7 @@ export const LibraryPage: React.FC = () => {
                           <div className="flex items-center gap-3">
                             {getTypeIcon(res.type)}
                             <div>
-                              <p className="hover:text-[#FF319F] cursor-pointer" onClick={() => navigate(`/trainer/editor/${res.id}`)}>
+                              <p className="hover:text-[#FF319F] cursor-pointer" onClick={() => navigate(`/teacher/editor/${res.id}`)}>
                                 {res.title}
                               </p>
                               <span className="text-[10px] text-[#756873] font-normal">{res.ownerName}</span>
@@ -368,7 +369,7 @@ export const LibraryPage: React.FC = () => {
                         <td className="p-4 text-right">
                           <div className="flex items-center justify-end gap-2">
                             <button
-                              onClick={() => navigate(`/trainer/editor/${res.id}`)}
+                              onClick={() => navigate(`/teacher/editor/${res.id}`)}
                               className="px-3 py-1.5 rounded-lg border border-[#E8DDE4] hover:bg-[#F5EFF2] font-semibold"
                             >
                               Edit

@@ -26,11 +26,18 @@ export const classRepo = {
   },
 
   async addStudentToRoster(classId, entry) {
-    // Avoid duplicate roster entry for the same userId
     await Class.updateOne({ id: classId }, { $pull: { roster: { userId: entry.userId } } });
     return Class.findOneAndUpdate(
       { id: classId },
       { $push: { roster: entry } },
+      { returnDocument: 'after', lean: true }
+    );
+  },
+
+  async removeStudentFromRoster(classId, userId) {
+    return Class.findOneAndUpdate(
+      { id: classId },
+      { $pull: { roster: { userId } } },
       { returnDocument: 'after', lean: true }
     );
   },

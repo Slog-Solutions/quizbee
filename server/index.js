@@ -19,6 +19,7 @@ const io = new SocketIOServer(server, {
 });
 
 initSessionSocket(io);
+app.set('io', io);
 
 const startServer = async () => {
   await connectDB();
@@ -26,7 +27,7 @@ const startServer = async () => {
   server.listen(PORT, () => {
     console.log(`\x1b[1m\x1b[35m
 =====================================================
-   🐝 QUIZBEE ENTERPRISE & EDU MERN BACKEND SERVER
+   🐝 QUIZBEE SCHOOL & COLLEGE MERN BACKEND SERVER
 =====================================================
    🚀 API Server running on: http://localhost:${PORT}
    🔌 Socket.io Game Server: ws://localhost:${PORT}

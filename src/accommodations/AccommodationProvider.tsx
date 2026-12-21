@@ -45,8 +45,8 @@ export const AccommodationProvider: React.FC<{ children: React.ReactNode }> = ({
 
   useEffect(() => {
     let cancelled = false;
-    if (!isAuthenticated || currentUser?.role !== 'student') return;
-    apiRequest<{ accommodations?: AccommodationProfile }>('/api/student/dashboard').then((res) => {
+    if (!isAuthenticated || currentUser?.role !== 'learner') return;
+    apiRequest<{ accommodations?: AccommodationProfile }>('/api/learn/dashboard').then((res) => {
       if (!cancelled && res.ok && res.data?.accommodations) {
         setAccommodations((prev) => ({ ...prev, ...res.data!.accommodations }));
       }
@@ -63,7 +63,7 @@ export const AccommodationProvider: React.FC<{ children: React.ReactNode }> = ({
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     } catch {}
     if (isAuthenticated) {
-      await apiRequest('/api/student/accommodations', {
+      await apiRequest('/api/learn/accommodations', {
         method: 'PATCH',
         body: JSON.stringify(updates),
       });

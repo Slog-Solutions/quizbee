@@ -70,19 +70,75 @@ export function reduceDistractorOptions(options, correctIds, accommodations = nu
   return filtered;
 }
 
+export function isUnsafeUrlProtocol(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const cleaned = rawUrl.replace(/[\u0000-\u0020\u007f]/g, '').toLowerCase();
+  return (
+    cleaned.startsWith('javascript:') ||
+    cleaned.startsWith('vbscript:') ||
+    cleaned.startsWith('data:text/html') ||
+    cleaned.startsWith('data:image/svg')
+  );
+}
+
+export function sanitizeSafeMediaUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || isUnsafeUrlProtocol(trimmed)) return '';
+  if (trimmed.startsWith('/')) return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^data:image\/(png|jpeg|jpg|gif|webp);base64,[a-z0-9+/=\s]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
+export function clampQuestionPoints(val, fallback = 100) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.round(Math.min(10000, Math.max(0, num)));
+}
+
+export function clampTimeLimitSeconds(val, fallback = 30) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.round(Math.min(3600, Math.max(0, num)));
+}
+
 export function baseNormalizeQuestion(question) {
   const q = toPlain(question);
-  const timeLimitSeconds = Number(q.timeLimitSeconds ?? q.timeLimitSec ?? 30);
+  const defaultTime = q.type === 'slide' ? 0 : 30;
+  const timeLimitSeconds = clampTimeLimitSeconds(q.timeLimitSeconds ?? q.timeLimitSec, defaultTime);
+  const points = clampQuestionPoints(q.points, 100);
+  const safeMediaUrl = q.mediaUrl !== undefined ? sanitizeSafeMediaUrl(q.mediaUrl) : undefined;
+  const safeMediaObj =
+    q.media && typeof q.media === 'object'
+      ? {
+          ...q.media,
+          url: q.media.url !== undefined ? sanitizeSafeMediaUrl(q.media.url) : q.media.url,
+        }
+      : undefined;
+  const safeConfig = q.config && typeof q.config === 'object' ? { ...q.config } : {};
+  if (safeConfig.imageUrl !== undefined) {
+    safeConfig.imageUrl = sanitizeSafeMediaUrl(safeConfig.imageUrl);
+  }
+
   return {
     ...q,
     id: q.id || `q_${Math.random().toString(36).slice(2, 9)}`,
     prompt: q.prompt ?? '',
-    points: Number(q.points ?? 100),
+    points,
     timeLimitSeconds,
     timeLimitSec: timeLimitSeconds,
+    ...(safeMediaUrl !== undefined ? { mediaUrl: safeMediaUrl } : {}),
+    ...(safeMediaObj !== undefined ? { media: safeMediaObj } : {}),
     standards: Array.isArray(q.standards) ? q.standards : [],
-    config: q.config && typeof q.config === 'object' ? { ...q.config } : {},
-    options: getPlainOptions(q),
+    config: safeConfig,
+    options: getPlainOptions(q).map((opt) => ({
+      ...opt,
+      ...(opt.imageUrl !== undefined ? { imageUrl: sanitizeSafeMediaUrl(opt.imageUrl) } : {}),
+      ...(opt.mediaUrl !== undefined ? { mediaUrl: sanitizeSafeMediaUrl(opt.mediaUrl) } : {}),
+    })),
   };
 }
 

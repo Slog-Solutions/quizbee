@@ -13,7 +13,7 @@ import { InviteAcceptPage } from '../../src/pages/auth/InviteAcceptPage';
 import { LoginPage } from '../../src/pages/auth/LoginPage';
 import { SignupPage } from '../../src/pages/auth/SignupPage';
 
-describe('Phase 2: <Can>, Education Role Redirects, All-8 Login Drawer, Signup Picker & Invite Verification', () => {
+describe('Phase 2: <Can>, 3-Role Redirects, 3-Role Login Drawer, 2-Track Signup & Invite Verification', () => {
   it('renders children inside <Can> only when authenticated user holds required permissions', async () => {
     localStorage.setItem('quizbee_v2_token', 't_teacher');
     localStorage.setItem(
@@ -24,8 +24,8 @@ describe('Phase 2: <Can>, Education Role Redirects, All-8 Login Drawer, Signup P
         email: 'teacher@quizbee.com',
         avatar: '',
         role: 'teacher',
-        organizationId: 'org_oakridge_high',
-        organizationName: 'Oakridge High',
+        organizationId: 'org_campus',
+        organizationName: 'Oakridge College',
       })
     );
 
@@ -57,8 +57,8 @@ describe('Phase 2: <Can>, Education Role Redirects, All-8 Login Drawer, Signup P
               <Can perform="class.manage" fallback={<span>NO_CLASS</span>}>
                 <span>CAN_MANAGE_CLASS</span>
               </Can>
-              <Can perform="district.admin" fallback={<span>NO_DISTRICT_ADMIN</span>}>
-                <span>CAN_DISTRICT_ADMIN</span>
+              <Can perform="org.users.authorize" fallback={<span>NO_ADMIN_AUTH</span>}>
+                <span>CAN_ADMIN_AUTH</span>
               </Can>
             </MemoryRouter>
           </QuizbeeProvider>
@@ -67,25 +67,25 @@ describe('Phase 2: <Can>, Education Role Redirects, All-8 Login Drawer, Signup P
 
       await waitFor(() => {
         expect(screen.getByText('CAN_MANAGE_CLASS')).toBeTruthy();
-        expect(screen.getByText('NO_DISTRICT_ADMIN')).toBeTruthy();
+        expect(screen.getByText('NO_ADMIN_AUTH')).toBeTruthy();
       });
     } finally {
       global.fetch = originalFetch;
     }
   });
 
-  it('redirects AccessDenied back to the user ROLE_PORTAL across education roles', async () => {
+  it('redirects AccessDenied back to the user ROLE_PORTAL across campus roles', async () => {
     localStorage.setItem('quizbee_v2_token', 't_stu');
     localStorage.setItem(
       'quizbee_v2_user',
       JSON.stringify({
-        id: 'usr_student_1',
-        name: 'Maya Patel',
-        email: 'student@quizbee.com',
+        id: 'usr_learner_1',
+        name: 'Alex Rivera',
+        email: 'learner@quizbee.com',
         avatar: '',
-        role: 'student',
-        organizationId: 'org_oakridge_high',
-        organizationName: 'Oakridge High',
+        role: 'learner',
+        organizationId: 'org_campus',
+        organizationName: 'Oakridge College',
       })
     );
 
@@ -95,13 +95,13 @@ describe('Phase 2: <Can>, Education Role Redirects, All-8 Login Drawer, Signup P
         JSON.stringify({
           authenticated: true,
           user: {
-            id: 'usr_student_1',
-            name: 'Maya Patel',
-            email: 'student@quizbee.com',
+            id: 'usr_learner_1',
+            name: 'Alex Rivera',
+            email: 'learner@quizbee.com',
             avatar: '',
-            role: 'student',
-            organizationId: 'org_oakridge_high',
-            organizationName: 'Oakridge High',
+            role: 'learner',
+            organizationId: 'org_campus',
+            organizationName: 'Oakridge College',
           },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -113,13 +113,13 @@ describe('Phase 2: <Can>, Education Role Redirects, All-8 Login Drawer, Signup P
       render(
         <QueryClientProvider client={qc}>
           <QuizbeeProvider>
-            <MemoryRouter initialEntries={['/district-admin']}>
+            <MemoryRouter initialEntries={['/admin']}>
               <Routes>
                 <Route
-                  path="/district-admin"
+                  path="/admin"
                   element={
-                    <RequireRole allowedRoles={['district_admin']}>
-                      <div>Secret District Admin</div>
+                    <RequireRole allowedRoles={['admin']}>
+                      <div>Secret Admin Portal</div>
                     </RequireRole>
                   }
                 />
@@ -131,14 +131,14 @@ describe('Phase 2: <Can>, Education Role Redirects, All-8 Login Drawer, Signup P
 
       await waitFor(() => {
         expect(screen.getByText(/Access Denied/i)).toBeTruthy();
-        expect(screen.getByText(/Return to My Authorized Portal \(Student\)/i)).toBeTruthy();
+        expect(screen.getByText(/Return to My Authorized Portal \(Learner\)/i)).toBeTruthy();
       });
     } finally {
       global.fetch = originalFetch;
     }
   });
 
-  it('renders all 8 demo credentials in LoginPage drawer and 4-track picker on SignupPage', () => {
+  it('renders only the 3 school/college demo credentials in LoginPage drawer and 2-track picker on SignupPage', () => {
     const qc = createQuizbeeQueryClient();
     const { unmount } = render(
       <QueryClientProvider client={qc}>
@@ -150,11 +150,13 @@ describe('Phase 2: <Can>, Education Role Redirects, All-8 Login Drawer, Signup P
       </QueryClientProvider>
     );
 
-    fireEvent.click(screen.getByText(/Demo Credentials \(All 8 Roles\)/i));
+    expect(screen.getByText(/admin@quizbee\.com/i)).toBeTruthy();
     expect(screen.getByText(/teacher@quizbee\.com/i)).toBeTruthy();
-    expect(screen.getByText(/student@quizbee\.com/i)).toBeTruthy();
-    expect(screen.getByText(/schooladmin@quizbee\.com/i)).toBeTruthy();
-    expect(screen.getByText(/districtadmin@quizbee\.com/i)).toBeTruthy();
+    expect(screen.getByText(/learner@quizbee\.com/i)).toBeTruthy();
+    expect(screen.queryByText(/trainer@quizbee\.com/i)).toBeNull();
+    expect(screen.queryByText(/manager@quizbee\.com/i)).toBeNull();
+    expect(screen.queryByText(/schooladmin@quizbee\.com/i)).toBeNull();
+    expect(screen.queryByText(/districtadmin@quizbee\.com/i)).toBeNull();
     unmount();
 
     const originalFetch = global.fetch;
@@ -172,9 +174,10 @@ describe('Phase 2: <Can>, Education Role Redirects, All-8 Login Drawer, Signup P
           </AuthProvider>
         </ToastProvider>
       );
-      expect(screen.getByText('Create Free Teacher Account')).toBeTruthy();
-      fireEvent.click(screen.getByText('School / Dist.'));
-      expect(screen.getByText('Request School / District Admin Demo')).toBeTruthy();
+      expect(screen.getByText('Create Student Account')).toBeTruthy();
+      fireEvent.click(screen.getByText('Teacher / Educator'));
+      expect(screen.getByText('Create Account & Choose Plan Next')).toBeTruthy();
+      expect(screen.queryByText('For Business')).toBeNull();
     } finally {
       global.fetch = originalFetch;
     }

@@ -12,8 +12,9 @@ const ParticipantStateSchema = new mongoose.Schema({
   currentQuestionIndex: { type: Number, default: 0 },
   answers: { type: mongoose.Schema.Types.Mixed, default: {} },
   isFinished: { type: Boolean, default: false },
+  asyncSubmitted: { type: Boolean, default: false },
   ready: { type: Boolean, default: true },
-});
+}, { minimize: false });
 
 const SessionSchema = new mongoose.Schema(
   {
@@ -24,9 +25,7 @@ const SessionSchema = new mongoose.Schema(
     resourceType: { type: String, default: 'quiz' },
     hostId: { type: String, required: true },
     hostName: { type: String, required: true },
-    orgId: { type: String, default: 'org_acme', index: true },
-    schoolId: { type: String, index: true },
-    districtId: { type: String, index: true },
+    orgId: { type: String, default: 'org_campus', index: true },
     classId: { type: String, index: true },
     mode: {
       type: String,
@@ -37,6 +36,10 @@ const SessionSchema = new mongoose.Schema(
     assignmentId: { type: String },
     status: { type: String, enum: ['waiting', 'in_progress', 'completed'], default: 'waiting' },
     currentQuestionIndex: { type: Number, default: 0 },
+    isPaused: { type: Boolean, default: false },
+    pausedAt: { type: String },
+    questionStartedAt: { type: String },
+    remainingSecondsOnPause: { type: Number },
     showQuestionAnswers: { type: Boolean, default: false },
     showLeaderboard: { type: Boolean, default: false },
     settings: {

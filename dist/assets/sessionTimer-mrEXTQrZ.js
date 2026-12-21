@@ -1,0 +1,6 @@
+import{c as b}from"./index-BiNI4Rmb.js";/**
+ * @license lucide-react v1.72.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const o={name:"circle-pause",size:24,node:[["circle",{cx:"12",cy:"12",r:"10",key:"1mglay"}],["line",{x1:"10",x2:"10",y1:"15",y2:"9",key:"c1nkhi"}],["line",{x1:"14",x2:"14",y1:"15",y2:"9",key:"h65svq"}]],aliases:["pause-circle"]};o.node;const g=b(o);function y(t,e=1){const a=t==null?void 0:t.timeLimitSeconds,r=typeof a=="number"&&a>0?a:30,c=Number(e)>0?Number(e):1;return Math.max(5,Math.round(r*c))}function p(t,e,a=1,r=Date.now()){var d,h;const c=Number((d=t==null?void 0:t.settings)==null?void 0:d.timerMultiplier)>0?Number((h=t==null?void 0:t.settings)==null?void 0:h.timerMultiplier):1,i=y(e,c),u=typeof(t==null?void 0:t.remainingSecondsOnPause)=="number"&&Number.isFinite(t.remainingSecondsOnPause)?Math.max(0,t.remainingSecondsOnPause):i,m=Number(a)>0?Number(a):1;let n=Math.round(u);if(!(t!=null&&t.isPaused)&&(t!=null&&t.questionStartedAt)){const l=Date.parse(t.questionStartedAt);if(Number.isFinite(l)){const M=Math.max(0,Math.floor((r-l)/1e3));n=Math.max(0,Math.round(u-M))}}return m===1?n:Math.round(n*m)}export{g as C,p as c};

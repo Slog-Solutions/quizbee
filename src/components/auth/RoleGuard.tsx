@@ -2,7 +2,7 @@ import React from 'react';
 import { Outlet } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { UserRole } from '../../types';
-import { hasPermission, type Permission } from '../../../shared/permissions';
+import { computeEffectivePermissions, type Permission } from '../../../shared/permissions';
 import { AccessDeniedPage } from '../../pages/auth/AccessDeniedPage';
 
 interface RoleGuardProps {
@@ -38,7 +38,7 @@ interface RequirePermissionProps {
 }
 
 export const RequirePermission: React.FC<RequirePermissionProps> = ({ permission, children }) => {
-  const { currentUser, isLoadingAuth } = useQuizbee();
+  const { currentUser, permissions, isLoadingAuth } = useQuizbee();
 
   if (isLoadingAuth) {
     return (
@@ -48,8 +48,9 @@ export const RequirePermission: React.FC<RequirePermissionProps> = ({ permission
     );
   }
 
+  const effective = permissions.length > 0 ? permissions : computeEffectivePermissions(currentUser);
   const required = Array.isArray(permission) ? permission : [permission];
-  if (!currentUser || !required.every((perm) => hasPermission(currentUser.role, perm))) {
+  if (!currentUser || !required.every((perm) => effective.includes(perm))) {
     return <AccessDeniedPage requiredRoles={[]} currentRole={currentUser?.role || 'learner'} />;
   }
 

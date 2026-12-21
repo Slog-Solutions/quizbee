@@ -8,14 +8,16 @@ import { userRepo } from '../repositories/userRepo.js';
 import { reportService } from '../services/reportService.js';
 import { gradeQuestionResponse } from '../grading/index.js';
 import { toPublicResource, toPublicParticipant } from '../serializers/resource.js';
+import { checkAndConsumeQuota } from '../services/planService.js';
+import { broadcastSessionViews } from '../sockets/sessionSocket.js';
+import { buildQuestionStartFields, buildPauseToggleFields } from '../../shared/sessionTimer.ts';
 import {
   authenticateToken,
   generatePlayerToken,
   verifyPlayerToken,
   verifyTokenValue,
 } from '../middleware/auth.js';
-import { requirePermission, scopeFilter, canAccess, resolveScope } from '../auth/rbac.js';
-import { hasPermission } from '../../shared/permissions.ts';
+import { requirePermission, scopeFilter, canAccess, resolveScope, getUserPermissions } from '../auth/rbac.js';
 
 const router = express.Router();
 
@@ -28,12 +30,33 @@ const generateJoinCode = () => {
   return code;
 };
 
-const serializeSessionForPublic = (session) => {
+const serializeSessionForPublic = (
+  session,
+  { viewerPid = null, selfCompletedPid = null } = {}
+) => {
+  const isCompleted = session.status === 'completed';
   const publicParticipants = {};
   for (const [pid, p] of Object.entries(session.participants || {})) {
-    publicParticipants[pid] = toPublicParticipant(p, { includeAnswers: false });
+    const isFinishedViewer = Boolean(
+      (selfCompletedPid && pid === selfCompletedPid) ||
+        (session.mode === 'async_assignment' && pid === viewerPid && Boolean(p?.asyncSubmitted))
+    );
+    const includeScore = Boolean(isCompleted || isFinishedViewer);
+    const includeAnswers = Boolean(
+      isFinishedViewer || (isCompleted && viewerPid && pid === viewerPid)
+    );
+    publicParticipants[pid] = toPublicParticipant(p, { includeAnswers, includeScore });
   }
   return { ...session, participants: publicParticipants };
+};
+
+const emitSessionViews = async (req, session, extraHostEvent = null) => {
+  const io = req.app?.get?.('io');
+  if (!io || !session) return;
+  await broadcastSessionViews(io, session).catch(() => {});
+  if (extraHostEvent?.name && session.joinCode) {
+    io.to(`session:${session.joinCode}:host`).emit(extraHostEvent.name, extraHostEvent.payload);
+  }
 };
 
 // GET /api/sessions (Permission: session.read + tenant scope; hides solo learner self-play sessions)
@@ -62,9 +85,9 @@ router.get('/:code', async (req, res) => {
       const decoded = verifyTokenValue(bearerToken);
       if (decoded?.type !== 'player' && decoded?.id) {
         const dbUser = await userRepo.findByIdSafe(decoded.id);
-        if (dbUser && dbUser.status !== 'Suspended') {
+        if (dbUser && dbUser.status !== 'Suspended' && dbUser.approvalStatus !== 'suspended') {
           callerId = dbUser.id;
-          if (hasPermission(dbUser.role, 'session.host')) {
+          if (getUserPermissions(dbUser).includes('session.host')) {
             const scope = await resolveScope(dbUser);
             if (canAccess(scope, session, 'session')) {
               isHost = true;
@@ -75,27 +98,31 @@ router.get('/:code', async (req, res) => {
     } catch {}
   }
 
+  let viewerPid = null;
+  const rawPlayerTokenHeader = req.headers['x-player-token'];
+  if (rawPlayerTokenHeader) {
+    try {
+      const dp = verifyPlayerToken(rawPlayerTokenHeader);
+      if (dp.code === session.joinCode && session.participants?.[dp.pid]) {
+        viewerPid = dp.pid;
+      }
+    } catch {}
+  }
+
   // Never leak solo learner self-play sessions to third parties
-  if (session.selfPlay && callerId !== session.hostId) {
-    let validPlayerSelf = false;
-    const rawPlayerToken = req.headers['x-player-token'];
-    if (rawPlayerToken) {
-      try {
-        const dp = verifyPlayerToken(rawPlayerToken);
-        if (dp.code === session.joinCode && session.participants?.[dp.pid]) {
-          validPlayerSelf = true;
-        }
-      } catch {}
-    }
-    if (!validPlayerSelf) {
-      return res.status(403).json({ error: 'Forbidden: Private self-play session' });
-    }
+  if (session.selfPlay && callerId !== session.hostId && !viewerPid) {
+    return res.status(403).json({ error: 'Forbidden: Private self-play session' });
+  }
+
+  if (!viewerPid && callerId) {
+    const matched = Object.values(session.participants || {}).find((p) => p.userId === callerId);
+    if (matched) viewerPid = matched.id;
   }
 
   const accommodations = !isHost && callerId ? await accommodationRepo.findByUserId(callerId) : null;
 
   return res.json({
-    ...(isHost ? session : serializeSessionForPublic(session)),
+    ...(isHost ? session : serializeSessionForPublic(session, { viewerPid })),
     accommodations: accommodations || undefined,
     resource: resource
       ? toPublicResource(resource, {
@@ -118,19 +145,23 @@ router.post('/', authenticateToken, requirePermission('session.host'), async (re
   if (resource && !canAccess(req.scope, resource, 'resource')) {
     return res.status(403).json({ error: 'Forbidden: Resource outside your tenant scope' });
   }
+
+  const quota = await checkAndConsumeQuota(req.scope.orgId, 'sessions', 1);
+  if (!quota.ok) {
+    return res.status(quota.status).json({ error: quota.error, code: quota.code, subscription: quota.subscription });
+  }
+
   const joinCode = generateJoinCode();
 
   const created = await sessionRepo.create({
     id: `sess_${nanoid(8)}`,
     joinCode,
-    resourceId: resource?.id || resourceId || 'res_sec_2026',
+    resourceId: resource?.id || resourceId || 'res_bio_1',
     resourceTitle: resource?.title || resourceTitle || 'Quizbee Assessment',
     resourceType: resource?.type || resourceType || 'quiz',
     hostId: req.user.id,
     hostName: req.user.name,
     orgId: req.scope.orgId,
-    schoolId: req.scope.schoolIds?.[0] || undefined,
-    districtId: req.scope.districtId || undefined,
     classId: classId || undefined,
     mode: mode || 'live_instructor',
     status: 'waiting',
@@ -162,7 +193,7 @@ router.post('/self-play', authenticateToken, async (req, res) => {
     return res.status(404).json({ error: 'Activity resource not found' });
   }
 
-  if (['learner', 'student'].includes(req.user.role) && resource.status !== 'published') {
+  if (req.user.role === 'learner' && resource.status !== 'published') {
     return res.status(403).json({ error: 'Forbidden: Draft activities cannot be launched by learners' });
   }
 
@@ -201,8 +232,7 @@ router.post('/self-play', authenticateToken, async (req, res) => {
     hostId: req.user.id,
     hostName: req.user.name,
     orgId: req.scope.orgId,
-    schoolId: req.scope.schoolIds?.[0] || undefined,
-    districtId: req.scope.districtId || undefined,
+    classId: req.body.classId || undefined,
     mode: 'live_participant',
     selfPlay: true,
     assignmentId: validatedAssignmentId,
@@ -232,8 +262,8 @@ router.post('/self-play', authenticateToken, async (req, res) => {
     success: true,
     playerToken,
     participantId,
-    participant: toPublicParticipant(participant, { includeAnswers: true }),
-    session: serializeSessionForPublic(created),
+    participant: toPublicParticipant(participant, { includeAnswers: false, includeScore: false }),
+    session: serializeSessionForPublic(created, { viewerPid: participantId }),
     accommodations: accommodations || undefined,
     resource: toPublicResource(resource, { includeAnswerKey: false, accommodations }),
   });
@@ -268,14 +298,29 @@ router.post('/:code/complete-self', async (req, res) => {
   const participant = session.participants?.[decodedPlayer.pid];
   if (!participant) return res.status(404).json({ error: 'Participant not found' });
 
-  if (session.mode !== 'live_participant' || !session.hostId || session.hostId !== participant.userId) {
-    return res.status(403).json({ error: 'Only self-play owners can complete self-paced sessions' });
+  const isSelfPlayOwner =
+    session.mode === 'live_participant' && session.hostId && session.hostId === participant.userId;
+  const isAsyncParticipant = session.mode === 'async_assignment';
+
+  if (!isSelfPlayOwner && !isAsyncParticipant) {
+    return res.status(403).json({ error: 'Only self-paced quiz or assignment participants can submit completion directly' });
   }
 
-  const updated = await sessionRepo.updateFields(clean, {
-    status: 'completed',
-    endedAt: new Date().toISOString(),
-  });
+  let updated;
+  if (isSelfPlayOwner) {
+    updated = await sessionRepo.updateFields(clean, {
+      status: 'completed',
+      isPaused: false,
+      pausedAt: null,
+      endedAt: new Date().toISOString(),
+    });
+  } else {
+    await sessionRepo.updateFields(clean, {
+      [`participants.${decodedPlayer.pid}.isFinished`]: true,
+      [`participants.${decodedPlayer.pid}.asyncSubmitted`]: true,
+    });
+    updated = await sessionRepo.findByCodeOrId(clean);
+  }
   const report = await reportService.buildFromSession(updated);
 
   let completedAssignment = null;
@@ -294,9 +339,20 @@ router.post('/:code/complete-self', async (req, res) => {
     }
   }
 
+  const resource = await resourceRepo.findById(updated?.resourceId || session.resourceId);
+
   return res.json({
     success: true,
-    session: serializeSessionForPublic(updated),
+    session: serializeSessionForPublic(updated, {
+      viewerPid: decodedPlayer.pid,
+      selfCompletedPid: decodedPlayer.pid,
+    }),
+    resource: resource
+      ? toPublicResource(resource, {
+          includeAnswerKey: false,
+          revealedQuestionIndex: -1,
+        })
+      : undefined,
     report,
     assignment: completedAssignment,
   });
@@ -310,6 +366,11 @@ router.post('/:code/join', async (req, res) => {
   if (session.selfPlay) {
     return res.status(403).json({ error: 'Cannot join another user solo self-play session' });
   }
+  if (session.status === 'completed') {
+    return res.status(409).json({
+      error: 'Session has already ended and is no longer accepting new participants',
+    });
+  }
 
   // Identify authenticated user optionally from Bearer token
   let userId = null;
@@ -321,15 +382,19 @@ router.post('/:code/join', async (req, res) => {
     } catch {}
   }
 
-  const { name, avatar, email } = req.body;
+  const { name, avatar, email } = req.body || {};
+  const cleanName = String(name || '').trim().slice(0, 60);
+  if (!cleanName) {
+    return res.status(400).json({ error: 'Display name is required to join a session' });
+  }
   const participantId = `p_${nanoid(7)}`;
 
   const participant = {
     id: participantId,
     userId,
-    name: String(name || 'Participant').slice(0, 60),
+    name: cleanName,
     avatar: avatar || '🚀',
-    email: email || `${String(name || 'user').toLowerCase().replace(/\s+/g, '.')}@acmecloud.internal`,
+    email: email || `${cleanName.toLowerCase().replace(/\s+/g, '.')}@campus.edu`,
     score: 0,
     streak: 0,
     accuracyPercent: 0,
@@ -345,13 +410,14 @@ router.post('/:code/join', async (req, res) => {
   if (!updatedSession) return res.status(404).json({ error: 'Session not found' });
 
   const playerToken = generatePlayerToken({ code: clean, pid: participantId, userId });
+  await emitSessionViews(req, updatedSession);
 
   return res.json({
     success: true,
     playerToken,
     participantId,
-    participant: toPublicParticipant(participant, { includeAnswers: true }),
-    session: serializeSessionForPublic(updatedSession),
+    participant: toPublicParticipant(participant, { includeAnswers: false, includeScore: false }),
+    session: serializeSessionForPublic(updatedSession, { viewerPid: participantId }),
   });
 });
 
@@ -396,6 +462,12 @@ router.post('/:code/answer', async (req, res) => {
   if (session.status !== 'in_progress') {
     return res.status(409).json({
       error: session.status === 'completed' ? 'Session has ended' : 'Session has not started yet',
+    });
+  }
+
+  if (session.isPaused) {
+    return res.status(409).json({
+      error: 'Session is paused by instructor',
     });
   }
 
@@ -489,14 +561,20 @@ router.post('/:code/answer', async (req, res) => {
     return res.status(409).json({ error: 'Answer already submitted or session no longer active' });
   }
 
+  await emitSessionViews(req, updatedSession);
+
+  // While attempting any test, return ONLY a neutral recorded confirmation — hide score, correctness, and exact answers until full submission.
   return res.json({
     success: true,
-    isCorrect: graded.correct,
-    credit: graded.credit,
-    pointsEarned: graded.pointsEarned,
+    recorded: true,
     needsManualGrading: graded.needsManualGrading,
-    participant: updatedSession.participants?.[pid],
-    session: serializeSessionForPublic(updatedSession),
+    answeredCount,
+    totalQuestions: questions.length || 1,
+    participant: toPublicParticipant(updatedSession.participants?.[pid], {
+      includeAnswers: false,
+      includeScore: false,
+    }),
+    session: serializeSessionForPublic(updatedSession, { viewerPid: pid }),
   });
 });
 
@@ -509,13 +587,16 @@ router.post('/:code/start', authenticateToken, requirePermission('session.host')
     return res.status(403).json({ error: 'Forbidden: Session outside your tenant scope' });
   }
 
+  const resource = await resourceRepo.findById(session.resourceId);
   const updated = await sessionRepo.updateFields(clean, {
     status: 'in_progress',
     currentQuestionIndex: 0,
     showQuestionAnswers: false,
     showLeaderboard: false,
     startedAt: session.startedAt || new Date().toISOString(),
+    ...buildQuestionStartFields(session, resource?.questions?.[0]),
   });
+  await emitSessionViews(req, updated);
   return res.json({ success: true, session: updated });
 });
 
@@ -529,13 +610,37 @@ router.post('/:code/advance', authenticateToken, requirePermission('session.host
   }
 
   const nextIndex = session.status === 'waiting' ? 0 : (session.currentQuestionIndex || 0) + 1;
+  const resource = await resourceRepo.findById(session.resourceId);
   const updated = await sessionRepo.updateFields(clean, {
     status: 'in_progress',
     currentQuestionIndex: nextIndex,
     showQuestionAnswers: false,
     showLeaderboard: false,
+    ...buildQuestionStartFields(session, resource?.questions?.[nextIndex]),
   });
 
+  await emitSessionViews(req, updated);
+  return res.json({ success: true, session: updated });
+});
+
+// POST /api/sessions/:code/pause (Permission: session.host + tenant scope)
+router.post('/:code/pause', authenticateToken, requirePermission('session.host'), async (req, res) => {
+  const clean = req.params.code.trim().toUpperCase();
+  const session = await sessionRepo.findByCodeOrId(clean);
+  if (!session) return res.status(404).json({ error: 'Session not found' });
+  if (!canAccess(req.scope, session, 'session')) {
+    return res.status(403).json({ error: 'Forbidden: Session outside your tenant scope' });
+  }
+  if (session.status !== 'in_progress') {
+    return res.status(409).json({ error: 'Session must be in progress to pause or resume' });
+  }
+
+  const resource = await resourceRepo.findById(session.resourceId);
+  const activeQ = resource?.questions?.[session.currentQuestionIndex || 0];
+  const updates = buildPauseToggleFields(session, activeQ, req.body?.remainingSeconds);
+  const updated = await sessionRepo.updateFields(clean, updates);
+
+  await emitSessionViews(req, updated);
   return res.json({ success: true, session: updated });
 });
 
@@ -551,6 +656,7 @@ router.post('/:code/reveal', authenticateToken, requirePermission('session.host'
   const updated = await sessionRepo.updateFields(clean, {
     showQuestionAnswers: !session.showQuestionAnswers,
   });
+  await emitSessionViews(req, updated);
   return res.json({ success: true, session: updated });
 });
 
@@ -565,10 +671,13 @@ router.post('/:code/end', authenticateToken, requirePermission('session.host'), 
 
   const updated = await sessionRepo.updateFields(clean, {
     status: 'completed',
+    isPaused: false,
+    pausedAt: null,
     endedAt: new Date().toISOString(),
   });
 
   const report = await reportService.buildFromSession(updated);
+  await emitSessionViews(req, updated, { name: 'session:ended', payload: { report } });
   return res.json({ success: true, session: updated, report });
 });
 

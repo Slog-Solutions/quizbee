@@ -12,14 +12,12 @@ import {
 
 const router = express.Router();
 
-// GET /api/collections (Scoped list)
 router.get('/', authenticateToken, requirePermission('content.read'), async (req, res) => {
   const filter = scopeFilter(req.scope, 'collection');
   const list = await collectionRepo.findAll(filter);
   return res.json(list);
 });
 
-// GET /api/collections/:id
 router.get('/:id', authenticateToken, requirePermission('content.read'), async (req, res) => {
   const col = await collectionRepo.findById(req.params.id);
   if (!col) return res.status(404).json({ error: 'Collection not found' });
@@ -29,7 +27,6 @@ router.get('/:id', authenticateToken, requirePermission('content.read'), async (
   return res.json(col);
 });
 
-// POST /api/collections
 router.post('/', authenticateToken, requirePermission('content.create'), async (req, res) => {
   const { title } = req.body || {};
   if (!title || !String(title).trim()) {
@@ -38,7 +35,7 @@ router.post('/', authenticateToken, requirePermission('content.create'), async (
 
   const placement = resolveTenantPlacement(req.scope, req.body, {
     validateVisibility: true,
-    defaultVisibility: req.scope.track === 'education' ? 'private' : 'org',
+    defaultVisibility: 'org',
   });
   if (!placement.ok) {
     return res.status(placement.status).json({ error: placement.error });
@@ -53,15 +50,12 @@ router.post('/', authenticateToken, requirePermission('content.create'), async (
     ownerName: req.user.name,
     orgId: placement.orgId,
     organizationId: placement.organizationId,
-    schoolId: placement.schoolId,
-    districtId: placement.districtId,
-    visibility: placement.visibility,
+    visibility: placement.visibility === 'verified' ? 'org' : placement.visibility,
     resourceIds: Array.isArray(req.body.resourceIds) ? req.body.resourceIds.map(String) : [],
   });
   return res.status(201).json(created);
 });
 
-// PUT /api/collections/:id
 router.put('/:id', authenticateToken, requirePermission('content.edit'), async (req, res) => {
   const existing = await collectionRepo.findById(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Collection not found' });
@@ -87,7 +81,6 @@ router.put('/:id', authenticateToken, requirePermission('content.edit'), async (
   return res.json(updated);
 });
 
-// DELETE /api/collections/:id
 router.delete('/:id', authenticateToken, requirePermission('content.delete'), async (req, res) => {
   const existing = await collectionRepo.findById(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Collection not found' });

@@ -39,22 +39,37 @@ import { AccommodationControls } from '../../accommodations/AccommodationProvide
 import { UploadControl } from '../../components/common/UploadControl';
 import { AssignModal } from '../../components/app/AssignModal';
 import { useQuizbee } from '../../context/QuizbeeContext';
+import { usePermission } from '../../hooks/usePermission';
 import { useTrack } from '../../hooks/useTrack';
 import { apiRequest } from '../../utils/api';
-import type { Question, Resource, StandardItem, SubmissionResponse } from '../../types';
+import type { Question, Resource, StandardItem, SubmissionResponse, OrgSubscription } from '../../types';
 
 export const EditorPage: React.FC = () => {
   const { resourceId } = useParams<{ resourceId: string }>();
-  const { getResource, updateResource, addToast } = useQuizbee();
+  const {
+    getResource,
+    updateResource,
+    addToast,
+    isPlanExhausted,
+    refreshAuthSession,
+    updateSubscriptionState,
+  } = useQuizbee();
   const { isEducation, track } = useTrack();
   const navigate = useNavigate();
 
   const cachedResource = getResource(resourceId || '');
+  const canUseAi = usePermission('ai.generate');
   const [fetchedResource, setFetchedResource] = useState<Resource | null>(null);
   const [isFetching, setIsFetching] = useState(false);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [aiSubtopic, setAiSubtopic] = useState('');
+  const [aiNotes, setAiNotes] = useState('');
+  const [aiCount, setAiCount] = useState(3);
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiQuickGenerating, setAiQuickGenerating] = useState(false);
 
   const resource = cachedResource || fetchedResource;
-  const libraryPath = isEducation ? '/teacher/library' : '/trainer/library';
+  const libraryPath = '/teacher/library';
 
   useEffect(() => {
     if (!resourceId || cachedResource) return;
@@ -77,7 +92,7 @@ export const EditorPage: React.FC = () => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [resourceType, setResourceType] = useState<ResourceType>('quiz');
-  const [visibility, setVisibility] = useState<string>(isEducation ? 'private' : 'org');
+  const [visibility, setVisibility] = useState<string>('org');
   const [subjectsText, setSubjectsText] = useState('');
   const [gradesText, setGradesText] = useState('');
   const [selectedStandards, setSelectedStandards] = useState<string[]>([]);
@@ -97,6 +112,14 @@ export const EditorPage: React.FC = () => {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewResponse, setPreviewResponse] = useState<SubmissionResponse | undefined>(undefined);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [pointsDraft, setPointsDraft] = useState<string>('100');
+
+  useEffect(() => {
+    const activeQ = questions[selectedIndex];
+    if (activeQ) {
+      setPointsDraft(String(activeQ.points ?? 100));
+    }
+  }, [selectedIndex, questions[selectedIndex]?.id]);
 
   useEffect(() => {
     apiRequest<StandardItem[]>('/api/standards').then((res) => {
@@ -109,7 +132,7 @@ export const EditorPage: React.FC = () => {
     setTitle(resource.title || '');
     setDescription(resource.description || '');
     setResourceType(resource.type || 'quiz');
-    setVisibility(resource.visibility || (isEducation ? 'private' : 'org'));
+    setVisibility(resource.visibility || 'org');
     setSubjectsText((resource.subjects || []).join(', '));
     setGradesText((resource.grades || []).join(', '));
     setSelectedStandards(resource.standards || []);
@@ -120,6 +143,46 @@ export const EditorPage: React.FC = () => {
     setFlashcards(resource.flashcards || []);
     setSelectedIndex(0);
   }, [resource?.id]);
+
+  const validateActivityForDelivery = (): boolean => {
+    if ((resourceType === 'quiz' || resourceType === 'worksheet') && questions.length === 0) {
+      addToast({
+        type: 'error',
+        title: 'Activity Empty',
+        message: 'Add at least one question before delivering this activity.',
+      });
+      return false;
+    }
+
+    for (let i = 0; i < questions.length; i += 1) {
+      const q = questions[i];
+      if (!String(q.prompt || '').trim()) {
+        addToast({
+          type: 'error',
+          title: `Question #${i + 1} Incomplete`,
+          message: 'Every question needs a prompt before delivery.',
+        });
+        setSelectedIndex(i);
+        return false;
+      }
+      if (['multiple_choice', 'multiple_select', 'true_false', 'dropdown'].includes(q.type)) {
+        const hasMarkedRight =
+          (q.options || []).some((opt) => Boolean(opt.isCorrect)) ||
+          Boolean((q.answerKey as { correctOptionIds?: string[] } | undefined)?.correctOptionIds?.length);
+        if (!hasMarkedRight) {
+          addToast({
+            type: 'error',
+            title: `Missing Answer Key on Q${i + 1}`,
+            message: 'Select at least one correct choice before delivering.',
+          });
+          setSelectedIndex(i);
+          return false;
+        }
+      }
+    }
+
+    return true;
+  };
 
   const persistChanges = async (silent = false) => {
     if (!resource) return;
@@ -263,6 +326,153 @@ export const EditorPage: React.FC = () => {
     );
   };
 
+  const handleAiAppendQuestions = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAiGenerating(true);
+    try {
+      const { ok, status, data } = await apiRequest<{
+        success?: boolean;
+        error?: string;
+        subscription?: OrgSubscription;
+        resource?: {
+          questions?: Question[];
+          flashcards?: FlashcardItem[];
+          slides?: SlideItem[];
+        };
+      }>('/api/ai/generate', {
+        method: 'POST',
+        body: JSON.stringify({
+          topic: aiSubtopic.trim() || title || 'Study Check',
+          content: aiNotes.trim(),
+          sourceType: aiNotes.trim() ? 'pasted' : 'prompt',
+          questionCount: aiCount,
+          difficulty: 'intermediate',
+          activityType: resourceType,
+          includeExplanations: true,
+        }),
+      });
+      if (data?.subscription) updateSubscriptionState(data.subscription);
+      else void refreshAuthSession();
+
+      if (!ok || !data?.resource) {
+        addToast({
+          title: status === 402 ? 'Plan Limit Consumed' : 'AI Generation Failed',
+          message: data?.error || 'Try refining your prompt.',
+          type: 'error',
+        });
+        return;
+      }
+
+      let appendedCount = 0;
+      if (resourceType === 'flashcards' && data.resource.flashcards?.length) {
+        setFlashcards((prev) => [...prev, ...data.resource!.flashcards!]);
+        appendedCount += data.resource.flashcards.length;
+      }
+      if ((resourceType === 'lesson' || resourceType === 'presentation') && data.resource.slides?.length) {
+        setSlides((prev) => [...prev, ...data.resource!.slides!]);
+      }
+      if (data.resource.questions?.length && resourceType !== 'flashcards') {
+        const startIndex = questions.length;
+        setQuestions((prev) => [...prev, ...data.resource!.questions!]);
+        setSelectedIndex(startIndex);
+        appendedCount += data.resource.questions.length;
+      }
+
+      setAiDrawerOpen(false);
+      setAiSubtopic('');
+      setAiNotes('');
+      addToast({
+        title: 'AI Content Added',
+        message: `Appended ${appendedCount || data.resource.questions?.length || 0} generated item(s).`,
+        type: 'success',
+      });
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
+  const handleQuickAiFlashcards = async () => {
+    setAiQuickGenerating(true);
+    try {
+      const { ok, status, data } = await apiRequest<{
+        success?: boolean;
+        error?: string;
+        subscription?: OrgSubscription;
+        resource?: { flashcards?: FlashcardItem[] };
+      }>('/api/ai/generate', {
+        method: 'POST',
+        body: JSON.stringify({
+          topic: title || 'Key Academic Vocabulary',
+          sourceType: 'prompt',
+          questionCount: 5,
+          activityType: 'flashcards',
+        }),
+      });
+      if (data?.subscription) updateSubscriptionState(data.subscription);
+      else void refreshAuthSession();
+      if (!ok || !data?.resource?.flashcards?.length) {
+        addToast({
+          title: status === 402 ? 'Plan Limit Consumed' : 'AI Flashcards Failed',
+          message: data?.error || 'Could not generate flashcards.',
+          type: 'error',
+        });
+        return;
+      }
+      setFlashcards((prev) => [...prev, ...data.resource!.flashcards!]);
+      addToast({
+        title: 'AI Flashcards Generated',
+        message: `Added ${data.resource.flashcards.length} flashcard(s).`,
+        type: 'success',
+      });
+    } finally {
+      setAiQuickGenerating(false);
+    }
+  };
+
+  const handleQuickAiFromPassage = async () => {
+    const passageText = passages.map((p) => `${p.title}\n${p.content}`).join('\n\n').trim();
+    if (!passageText) return;
+    setAiQuickGenerating(true);
+    try {
+      const { ok, status, data } = await apiRequest<{
+        success?: boolean;
+        error?: string;
+        subscription?: OrgSubscription;
+        resource?: { questions?: Question[] };
+      }>('/api/ai/generate', {
+        method: 'POST',
+        body: JSON.stringify({
+          topic: passages[0]?.title || title || 'Reading Comprehension',
+          content: passageText,
+          sourceType: 'pasted',
+          questionCount: 4,
+          activityType: 'quiz',
+          includeExplanations: true,
+        }),
+      });
+      if (data?.subscription) updateSubscriptionState(data.subscription);
+      else void refreshAuthSession();
+      if (!ok || !data?.resource?.questions?.length) {
+        addToast({
+          title: status === 402 ? 'Plan Limit Consumed' : 'AI Passage Synthesis Failed',
+          message: data?.error || 'Could not synthesize questions from passage.',
+          type: 'error',
+        });
+        return;
+      }
+      const startIndex = questions.length;
+      setQuestions((prev) => [...prev, ...data.resource!.questions!]);
+      setSelectedIndex(startIndex);
+      addToast({
+        title: 'Passage Questions Added',
+        message: `Generated ${data.resource.questions.length} comprehension question(s).`,
+        type: 'success',
+      });
+    } finally {
+      setAiQuickGenerating(false);
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[#FFF8F4] text-[#21151E]">
       {/* Studio Top Bar */}
@@ -308,6 +518,20 @@ export const EditorPage: React.FC = () => {
             )}
           </span>
 
+          {canUseAi && (
+            <button
+              type="button"
+              onClick={() => {
+                setAiSubtopic(title || '');
+                setAiDrawerOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl border border-[#FF319F]/40 bg-[#FFF8F4] hover:bg-[#FCEFF7] text-xs font-extrabold text-[#3D172D] flex items-center gap-1.5 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#FF319F]" />
+              <span className="hidden sm:inline">AI Add</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -331,7 +555,11 @@ export const EditorPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setAssignModalOpen(true)}
+            onClick={async () => {
+              if (!validateActivityForDelivery()) return;
+              await persistChanges(true);
+              setAssignModalOpen(true);
+            }}
             className="px-3.5 py-1.5 rounded-full bg-[#FF319F] text-[#3D172D] text-xs font-extrabold hover:bg-[#ff4aa8] flex items-center gap-1.5 cursor-pointer"
           >
             <Send className="w-3.5 h-3.5" />
@@ -349,22 +577,35 @@ export const EditorPage: React.FC = () => {
                 <Layers className="w-4 h-4 text-[#FF319F]" />
                 <span>Flashcard Deck ({flashcards.length} cards)</span>
               </h2>
-              <button
-                type="button"
-                onClick={() => {
-                  const next: FlashcardItem = {
-                    id: `fc_${Math.random().toString(36).slice(2, 7)}`,
-                    front: 'New Concept Term',
-                    back: 'Definition or formula explanation',
-                    hint: '',
-                  };
-                  setFlashcards((prev) => [...prev, next]);
-                  setSelectedCardIdx(flashcards.length);
-                }}
-                className="px-3 py-1.5 rounded-xl bg-[#FF319F] text-[#3D172D] text-xs font-extrabold flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" /> Add Card
-              </button>
+              <div className="flex items-center gap-2">
+                {canUseAi && !isPlanExhausted && (
+                  <button
+                    type="button"
+                    disabled={aiQuickGenerating}
+                    onClick={() => void handleQuickAiFlashcards()}
+                    className="px-3 py-1.5 rounded-xl bg-[#3D172D] text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#FF319F]" />
+                    <span>{aiQuickGenerating ? 'Generating...' : 'AI Cards'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: FlashcardItem = {
+                      id: `fc_${Math.random().toString(36).slice(2, 7)}`,
+                      front: 'New Concept Term',
+                      back: 'Definition or formula explanation',
+                      hint: '',
+                    };
+                    setFlashcards((prev) => [...prev, next]);
+                    setSelectedCardIdx(flashcards.length);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[#FF319F] text-[#3D172D] text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Card
+                </button>
+              </div>
             </div>
             <div className="space-y-2 max-h-96 overflow-y-auto">
               {flashcards.map((card, i) => (
@@ -552,22 +793,35 @@ export const EditorPage: React.FC = () => {
                 <BookOpen className="w-4 h-4 text-[#FF319F]" />
                 <span>Reading Passage Stimulus ({passages.length} sections)</span>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setPassages((prev) => [
-                    ...prev,
-                    {
-                      id: `pas_${Math.random().toString(36).slice(2, 7)}`,
-                      title: `Passage ${prev.length + 1}`,
-                      content: 'Paste reading excerpt or primary source text here...',
-                    },
-                  ])
-                }
-                className="text-xs font-bold text-[#FF319F] flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" /> Add Passage
-              </button>
+              <div className="flex items-center gap-2">
+                {canUseAi && !isPlanExhausted && passages.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={aiQuickGenerating}
+                    onClick={() => void handleQuickAiFromPassage()}
+                    className="px-3 py-1 rounded-full bg-[#3D172D] text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3 h-3 text-[#FF319F]" />
+                    <span>{aiQuickGenerating ? 'Generating...' : 'AI Passage Questions'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPassages((prev) => [
+                      ...prev,
+                      {
+                        id: `pas_${Math.random().toString(36).slice(2, 7)}`,
+                        title: `Passage ${prev.length + 1}`,
+                        content: 'Paste reading excerpt or primary source text here...',
+                      },
+                    ])
+                  }
+                  className="text-xs font-bold text-[#FF319F] flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Passage
+                </button>
+              </div>
             </div>
             {passages.map((p, i) => (
               <div key={p.id} className="space-y-2 p-3 rounded-2xl bg-[#FFF8F4] border border-[#E8DDE4]">
@@ -863,21 +1117,49 @@ export const EditorPage: React.FC = () => {
                   </div>
 
                   <div className="space-y-1">
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#756873]">
+                    <label
+                      htmlFor="question-points-input"
+                      className="flex items-center gap-1.5 text-[11px] font-bold text-[#756873]"
+                    >
                       <Award className="w-3 h-3 text-emerald-600" />
                       <span>Points</span>
+                    </label>
+                    <div className="relative flex items-center">
+                      <input
+                        id="question-points-input"
+                        type="number"
+                        min={0}
+                        max={10000}
+                        step={1}
+                        inputMode="numeric"
+                        placeholder="100"
+                        value={pointsDraft}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setPointsDraft(raw);
+                          if (raw.trim() !== '') {
+                            const parsed = Number(raw);
+                            if (Number.isFinite(parsed)) {
+                              const clamped = Math.max(0, Math.min(10000, Math.round(parsed)));
+                              handleUpdateCurrentQuestion({ points: clamped });
+                            }
+                          }
+                        }}
+                        onBlur={() => {
+                          const parsed = Number(pointsDraft);
+                          const clamped =
+                            pointsDraft.trim() !== '' && Number.isFinite(parsed)
+                              ? Math.max(0, Math.min(10000, Math.round(parsed)))
+                              : 0;
+                          setPointsDraft(String(clamped));
+                          handleUpdateCurrentQuestion({ points: clamped });
+                        }}
+                        className="w-full px-3 py-2 pr-14 text-xs font-semibold rounded-xl border border-[#E8DDE4] bg-[#F5EFF2] text-[#21151E] focus:outline-none focus:border-[#FF319F] focus:bg-white transition-colors"
+                      />
+                      <span className="absolute right-3 text-[11px] font-bold text-[#756873] pointer-events-none">
+                        Points
+                      </span>
                     </div>
-                    <select
-                      value={currentQuestion.points ?? 100}
-                      onChange={(e) => handleUpdateCurrentQuestion({ points: Number(e.target.value) })}
-                      className="w-full px-3 py-2 text-xs font-semibold rounded-xl border border-[#E8DDE4] bg-[#F5EFF2]"
-                    >
-                      <option value={0}>0 (Practice / Poll)</option>
-                      <option value={50}>50 Points</option>
-                      <option value={100}>100 Points</option>
-                      <option value={150}>150 Points</option>
-                      <option value={200}>200 Points</option>
-                    </select>
                   </div>
                 </>
               )}
@@ -894,20 +1176,10 @@ export const EditorPage: React.FC = () => {
                   onChange={(e) => setVisibility(e.target.value)}
                   className="w-full px-3 py-2 text-xs font-semibold rounded-xl border border-[#E8DDE4] bg-[#F5EFF2]"
                 >
-                  {isEducation ? (
-                    <>
-                      <option value="private">Private (Only me)</option>
-                      <option value="class">Class Only</option>
-                      <option value="school">School Library</option>
-                      <option value="district">District Library</option>
-                      <option value="public">Public Community</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="org">Workspace / Org</option>
-                      <option value="private">Private Drafts</option>
-                    </>
-                  )}
+                  <option value="org">Campus Library (All Teachers)</option>
+                  <option value="class">Class Only</option>
+                  <option value="private">Private Draft (Only Me)</option>
+                  <option value="public">Public Campus Showcase</option>
                 </select>
               </div>
               <div>
@@ -999,6 +1271,79 @@ export const EditorPage: React.FC = () => {
                 Close Preview
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {aiDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl max-w-lg w-full border border-[#E8DDE4] shadow-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-[#F5EFF2] pb-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#FF319F]" />
+                <h3 className="text-sm font-black text-[#3D172D]">AI Question Auto-Generator</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAiDrawerOpen(false)}
+                className="p-1 rounded-lg hover:bg-[#F5EFF2] cursor-pointer"
+              >
+                <X className="w-4 h-4 text-[#756873]" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAiAppendQuestions} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-[#3D172D] mb-1">Topic / Sub-skill</label>
+                <input
+                  type="text"
+                  value={aiSubtopic}
+                  onChange={(e) => setAiSubtopic(e.target.value)}
+                  placeholder="e.g. Osmosis, Covalent Bonding, Merge Sort"
+                  required
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8DDE4] text-xs font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#3D172D] mb-1">Optional Study Notes / Paragraph</label>
+                <textarea
+                  rows={3}
+                  value={aiNotes}
+                  onChange={(e) => setAiNotes(e.target.value)}
+                  placeholder="Paste key facts or textbook definitions to generate directly from your notes..."
+                  className="w-full px-3.5 py-2 rounded-xl border border-[#E8DDE4] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#3D172D] mb-1">Questions to Add</label>
+                <select
+                  value={aiCount}
+                  onChange={(e) => setAiCount(Number(e.target.value))}
+                  className="w-full px-3.5 py-2 rounded-xl border border-[#E8DDE4] text-xs font-semibold"
+                >
+                  <option value={2}>2 Questions</option>
+                  <option value={3}>3 Questions</option>
+                  <option value={5}>5 Questions</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAiDrawerOpen(false)}
+                  className="px-4 py-2 rounded-full text-xs font-bold text-[#756873] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={aiGenerating}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] cursor-pointer disabled:opacity-50"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{aiGenerating ? 'Generating...' : 'Generate & Append'}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

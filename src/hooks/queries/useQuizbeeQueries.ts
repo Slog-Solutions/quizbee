@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../../utils/api';
-import { Resource, Course, Group, Report, User, Session } from '../../types';
+import { Resource, Course, ClassItem, AssignmentItem, Report, User, Session } from '../../types';
 
 export function useResourcesQuery(enabled: boolean) {
   return useQuery({
@@ -24,12 +24,23 @@ export function useCoursesQuery(enabled: boolean) {
   });
 }
 
-export function useGroupsQuery(enabled: boolean) {
+export function useClassesQuery(enabled: boolean) {
   return useQuery({
-    queryKey: ['groups'],
+    queryKey: ['classes'],
     enabled,
     queryFn: async () => {
-      const { ok, data } = await apiRequest<Group[]>('/api/groups');
+      const { ok, data } = await apiRequest<ClassItem[]>('/api/classes');
+      return ok && Array.isArray(data) ? data : [];
+    },
+  });
+}
+
+export function useAssignmentsQuery(enabled: boolean) {
+  return useQuery({
+    queryKey: ['assignments'],
+    enabled,
+    queryFn: async () => {
+      const { ok, data } = await apiRequest<AssignmentItem[]>('/api/assignments');
       return ok && Array.isArray(data) ? data : [];
     },
   });

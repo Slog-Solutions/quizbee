@@ -6,23 +6,22 @@ import rateLimit from 'express-rate-limit';
 import { getDbStatus } from './config/db.js';
 
 import authRoutes from './routes/authRoutes.js';
+import adminRoutes from './routes/adminRoutes.js';
+import assignmentRoutes from './routes/assignmentRoutes.js';
 import resourceRoutes from './routes/resourceRoutes.js';
 import courseRoutes from './routes/courseRoutes.js';
-import groupRoutes from './routes/groupRoutes.js';
 import sessionRoutes from './routes/sessionRoutes.js';
 import reportRoutes from './routes/reportRoutes.js';
 import aiRoutes from './routes/aiRoutes.js';
 import auditRoutes from './routes/auditRoutes.js';
-import managerRoutes from './routes/managerRoutes.js';
 import learnerRoutes from './routes/learnerRoutes.js';
 import orgRoutes from './routes/orgRoutes.js';
 import classRoutes from './routes/classRoutes.js';
 import inviteRoutes from './routes/inviteRoutes.js';
-import demoRequestRoutes from './routes/demoRequestRoutes.js';
 import standardRoutes from './routes/standardRoutes.js';
-import studentRoutes from './routes/studentRoutes.js';
 import uploadRoutes from './routes/uploadRoutes.js';
 import collectionRoutes from './routes/collectionRoutes.js';
+import planRoutes from './routes/planRoutes.js';
 
 export const ALLOWED_ORIGINS = [
   process.env.CLIENT_URL || 'http://localhost:3000',
@@ -35,7 +34,19 @@ export const ALLOWED_ORIGINS = [
 export function createApp() {
   const app = express();
 
-  app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      contentSecurityPolicy: {
+        directives: {
+          ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+          'script-src': ["'self'", 'https://checkout.razorpay.com'],
+          'frame-src': ["'self'", 'https://api.razorpay.com', 'https://checkout.razorpay.com'],
+          'connect-src': ["'self'", 'https://api.razorpay.com', 'https://lumberjack.razorpay.com'],
+        },
+      },
+    })
+  );
   app.use(cookieParser());
 
   app.use(
@@ -97,8 +108,8 @@ export function createApp() {
   app.get('/api/health', (req, res) => {
     res.json({
       status: 'online',
-      appName: 'Quizbee Corporate & Education Learning Platform',
-      version: '2.0.0',
+      appName: 'Quizbee School & College Learning Platform',
+      version: '3.0.0',
       mernStack: {
         mongodb: getDbStatus() ? 'Connected' : 'Disconnected',
         express: '5.3.0',
@@ -113,14 +124,14 @@ export function createApp() {
   app.use('/api/auth/login', authLimiter);
   app.use('/api/auth/register', authLimiter);
   app.use('/api/auth', authRoutes);
+  app.use('/api/admin', adminRoutes);
+  app.use('/api/assignments', assignmentRoutes);
   app.use('/api/resources', resourceRoutes);
   app.use('/api/courses', courseRoutes);
-  app.use('/api/groups', groupRoutes);
   app.use('/api/sessions', sessionRoutes);
   app.use('/api/reports', reportRoutes);
   app.use('/api/ai', aiRoutes);
   app.use('/api/audit', auditRoutes);
-  app.use('/api/manager', managerRoutes);
   app.use('/api/learn', learnerRoutes);
   app.use('/api/orgs', orgRoutes);
   app.use('/api/classes/code', publicLimiter);
@@ -128,12 +139,10 @@ export function createApp() {
   app.use('/api/classes', classRoutes);
   app.use('/api/invites', publicLimiter);
   app.use('/api/invites', inviteRoutes);
-  app.use('/api/demo-requests', publicLimiter);
-  app.use('/api/demo-requests', demoRequestRoutes);
   app.use('/api/standards', standardRoutes);
-  app.use('/api/student', studentRoutes);
   app.use('/api/uploads', uploadLimiter, uploadRoutes);
   app.use('/api/collections', collectionRoutes);
+  app.use('/api/plans', planRoutes);
 
   app.use('/api', (req, res) => {
     res.status(404).json({

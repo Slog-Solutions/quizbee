@@ -144,7 +144,7 @@ export const AccessDeniedPage: React.FC<AccessDeniedPageProps> = ({
 
       {/* Footer */}
       <footer className="text-center text-[11px] text-[#756873] py-2">
-        Quizbee Zero-Trust RBAC Architecture • Certified SOC 2 Type II
+        Quizbee School &amp; College Learning • Role-Based Access Active
       </footer>
     </div>
   );

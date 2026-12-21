@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
+import { usePermission } from '../../hooks/usePermission';
+import { apiRequest } from '../../utils/api';
+import type { AttemptItem } from '../../types';
 import { AppHeader } from '../../components/app/AppHeader';
 import { Sidebar } from '../../components/app/Sidebar';
 import { exportReportToCsv } from '../../utils/exportCsv';
@@ -16,15 +19,60 @@ import {
   ArrowRight,
   TrendingUp,
   FileSpreadsheet,
+  CheckCircle2,
 } from 'lucide-react';
 
 export const ReportsPage: React.FC = () => {
-  const { reports } = useQuizbee();
+  const { reports, addToast } = useQuizbee();
+  const canGradeManual = usePermission('grade.manual');
+
   const navigate = useNavigate();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedMode, setSelectedMode] = useState<string>('all');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [pendingAttempts, setPendingAttempts] = useState<AttemptItem[]>([]);
+  const [gradeInputs, setGradeInputs] = useState<Record<string, { points: number; feedback: string }>>({});
+  const [gradingKey, setGradingKey] = useState<string | null>(null);
+
+  const loadPendingGrading = async () => {
+    if (!canGradeManual) return;
+    const { ok, data } = await apiRequest<AttemptItem[]>('/api/reports/pending-grading');
+    if (ok && Array.isArray(data)) {
+      setPendingAttempts(data);
+    }
+  };
+
+  useEffect(() => {
+    void loadPendingGrading();
+  }, [canGradeManual]);
+
+  const handleManualGrade = async (attemptId: string, questionId: string, isCorrect: boolean) => {
+    const key = `${attemptId}_${questionId}`;
+    const entry = gradeInputs[key] || { points: isCorrect ? 100 : 0, feedback: '' };
+    setGradingKey(key);
+    try {
+      const { ok } = await apiRequest(`/api/reports/attempts/${attemptId}/grade`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          questionId,
+          awardedPoints: isCorrect ? entry.points : 0,
+          isCorrect,
+          feedback: entry.feedback,
+        }),
+      });
+      if (ok) {
+        addToast({
+          title: 'Submission Graded',
+          message: 'Updated learner score and mastery status.',
+          type: 'success',
+        });
+        await loadPendingGrading();
+      }
+    } finally {
+      setGradingKey(null);
+    }
+  };
 
   const filteredReports = reports.filter((rep) => {
     const matchesSearch = rep.resourceTitle.toLowerCase().includes(searchQuery.toLowerCase());
@@ -36,7 +84,7 @@ export const ReportsPage: React.FC = () => {
   const totalCompletedAttempts = reports.reduce((acc, r) => acc + r.totalParticipants, 0);
   const averageOrgScore = reports.length
     ? Math.round(reports.reduce((acc, r) => acc + r.averageScorePercent, 0) / reports.length)
-    : 88;
+    : 0;
 
   return (
     <div className="flex h-screen bg-[#FFF8F4] overflow-hidden">
@@ -71,7 +119,7 @@ export const ReportsPage: React.FC = () => {
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#756873]">Total Verified Attempts</p>
                 <p className="text-2xl font-black text-[#3D172D] mt-1">{totalCompletedAttempts}</p>
                 <span className="text-[11px] font-semibold text-emerald-600 flex items-center gap-1 mt-1">
-                  <TrendingUp className="w-3 h-3" /> Across all departments
+                  <TrendingUp className="w-3 h-3" /> Across all campus classes
                 </span>
               </div>
 
@@ -118,6 +166,115 @@ export const ReportsPage: React.FC = () => {
                 </select>
               </div>
             </div>
+
+            {/* Manual Grading Queue */}
+            {canGradeManual && pendingAttempts.length > 0 && (
+              <div className="bg-white rounded-3xl border border-amber-200 p-6 shadow-xs space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-sm font-black text-[#3D172D] uppercase tracking-wider">
+                      Pending Manual Grading ({pendingAttempts.length})
+                    </h2>
+                    <p className="text-xs text-[#756873]">
+                      Review open-ended, drawing, audio, and video responses from students.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  {pendingAttempts.map((attempt) => {
+                    const pendingEntries = Object.entries(attempt.answers || {}).filter(
+                      ([, ans]) => Boolean(ans?.needsManualGrading)
+                    );
+                    if (pendingEntries.length === 0) return null;
+
+                    return (
+                      <div
+                        key={attempt.id}
+                        className="p-4 rounded-2xl bg-[#FFF8F4] border border-[#E8DDE4] space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-black text-[#3D172D]">
+                            {attempt.name} • <span className="text-[#FF319F]">{attempt.resourceTitle || attempt.resourceId}</span>
+                          </p>
+                          <span className="text-[11px] font-semibold text-[#756873]">
+                            Current Accuracy: {attempt.accuracyPercent}%
+                          </span>
+                        </div>
+
+                        {pendingEntries.map(([qId, ans]) => {
+                          const key = `${attempt.id}_${qId}`;
+                          const currentInput = gradeInputs[key] || { points: 100, feedback: '' };
+                          const studentAnswer =
+                            ans?.textAnswer ||
+                            ans?.response?.text ||
+                            (ans?.response?.mediaDataUrl ? '[Media Drawing / Recording Submitted]' : '') ||
+                            JSON.stringify(ans?.selectedOptionIds || ans?.response || '');
+
+                          return (
+                            <div
+                              key={qId}
+                              className="p-3 rounded-xl bg-white border border-[#E8DDE4] space-y-2"
+                            >
+                              <p className="text-[11px] font-bold text-[#756873]">Question ID: {qId}</p>
+                              <p className="text-xs text-[#21151E] bg-[#F5EFF2] p-2.5 rounded-lg">
+                                {studentAnswer || 'Submitted response'}
+                              </p>
+
+                              <div className="flex flex-wrap items-center gap-2 pt-1">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={500}
+                                  value={currentInput.points}
+                                  onChange={(e) =>
+                                    setGradeInputs((prev) => ({
+                                      ...prev,
+                                      [key]: { ...currentInput, points: Number(e.target.value) },
+                                    }))
+                                  }
+                                  className="w-24 px-2.5 py-1.5 rounded-lg border border-[#E8DDE4] text-xs font-bold"
+                                  aria-label="Awarded points"
+                                />
+                                <input
+                                  type="text"
+                                  placeholder="Teacher feedback (optional)"
+                                  value={currentInput.feedback}
+                                  onChange={(e) =>
+                                    setGradeInputs((prev) => ({
+                                      ...prev,
+                                      [key]: { ...currentInput, feedback: e.target.value },
+                                    }))
+                                  }
+                                  className="flex-1 min-w-[160px] px-3 py-1.5 rounded-lg border border-[#E8DDE4] text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={gradingKey === key}
+                                  onClick={() => handleManualGrade(attempt.id, qId, true)}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Approve Score</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={gradingKey === key}
+                                  onClick={() => handleManualGrade(attempt.id, qId, false)}
+                                  className="px-3 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 text-xs font-bold cursor-pointer disabled:opacity-50"
+                                >
+                                  Mark Incorrect
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Reports List */}
             <div className="space-y-4">
@@ -170,7 +327,7 @@ export const ReportsPage: React.FC = () => {
                     </button>
 
                     <Link
-                      to={`/trainer/reports/${report.id}`}
+                      to={`/teacher/reports/${report.id}`}
                       className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] shadow-xs hover:scale-105 transition-all"
                     >
                       <span>Drilldown Analytics</span>

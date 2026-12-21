@@ -3,7 +3,6 @@ export const RESOURCE_TYPES = [
   'lesson',
   'presentation',
   'course',
-  'roleplay',
   'interactive_video',
   'flashcards',
   'passage',
@@ -15,8 +14,6 @@ export type ResourceType = (typeof RESOURCE_TYPES)[number];
 export const RESOURCE_VISIBILITIES = [
   'private',
   'class',
-  'school',
-  'district',
   'org',
   'public',
   'verified',
@@ -67,9 +64,7 @@ export interface CollectionDTO {
   ownerId: string;
   ownerName: string;
   orgId?: string;
-  schoolId?: string;
-  districtId?: string;
-  visibility: 'private' | 'school' | 'district' | 'org' | 'public';
+  visibility: 'private' | 'class' | 'org' | 'public';
   resourceIds: string[];
   color?: string;
   createdAt?: string;

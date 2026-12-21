@@ -2,269 +2,147 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Logo } from './Logo';
 import { useQuizbee } from '../../context/QuizbeeContext';
+import { ROLE_PORTAL, ROLE_LABEL } from '../../../shared/roles';
 import {
-  ChevronDown,
   Menu,
   X,
-  Sparkles,
   ArrowRight,
-  ShieldCheck,
-  TrendingUp,
-  Boxes,
-  Users2,
-  BookOpen,
-  Video,
-  HelpCircle,
   Hash,
+  LogOut,
+  Sparkles,
+  BookOpen,
 } from 'lucide-react';
 
 export const Navbar: React.FC = () => {
-  const [solutionsOpen, setSolutionsOpen] = useState(false);
-  const [resourcesOpen, setResourcesOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickCode, setQuickCode] = useState('');
   const navigate = useNavigate();
-  const { isAuthenticated, currentUser } = useQuizbee();
+  const { isAuthenticated, currentUser, logout } = useQuizbee();
 
-  const portalPath = !isAuthenticated
-    ? '/login'
-    : currentUser?.role === 'admin'
-    ? '/admin'
-    : currentUser?.role === 'trainer'
-    ? '/trainer'
-    : currentUser?.role === 'manager'
-    ? '/manager'
-    : '/learn';
+  const portalPath = currentUser?.role ? ROLE_PORTAL[currentUser.role] : '/login';
+  const roleLabel = currentUser?.role ? ROLE_LABEL[currentUser.role] : 'Sign In';
 
   const handleQuickJoin = (e: React.FormEvent) => {
     e.preventDefault();
-    if (quickCode.trim()) {
-      navigate(`/join/${quickCode.trim().toUpperCase()}`);
+    const cleaned = quickCode.trim().toUpperCase();
+    if (cleaned) {
+      navigate(`/join/${cleaned}`);
     } else {
       navigate('/join');
     }
+    setMobileMenuOpen(false);
   };
 
-  const solutions = [
-    {
-      title: 'Employee Onboarding',
-      desc: 'Accelerate 30-day new hire ramp and culture integration',
-      path: '/solutions/employee-onboarding',
-      icon: <Users2 className="w-4 h-4 text-[#FF319F]" />,
-    },
-    {
-      title: 'Compliance & Security',
-      desc: 'Turn annual SOC2 & HIPAA audits into 98% voluntary completion',
-      path: '/solutions/compliance-training',
-      icon: <ShieldCheck className="w-4 h-4 text-emerald-600" />,
-    },
-    {
-      title: 'Sales Enablement',
-      desc: 'Weekly product mastery sprints & objection battlecards',
-      path: '/solutions/sales-enablement',
-      icon: <TrendingUp className="w-4 h-4 text-[#FFC48A]" />,
-    },
-    {
-      title: 'Product Training',
-      desc: 'Certify teams on complex SaaS releases in minutes',
-      path: '/solutions/product-training',
-      icon: <Boxes className="w-4 h-4 text-purple-600" />,
-    },
-    {
-      title: 'Team Engagement',
-      desc: 'Gamified town halls, live challenges & global offsites',
-      path: '/solutions/team-engagement',
-      icon: <Sparkles className="w-4 h-4 text-amber-500" />,
-    },
-  ];
-
-  const resources = [
-    {
-      title: 'L&D Insights Blog',
-      desc: 'Modern workplace training playbooks and benchmarks',
-      path: '/resources/blog',
-      icon: <BookOpen className="w-4 h-4 text-[#FF319F]" />,
-    },
-    {
-      title: 'Webinars & Masterclasses',
-      desc: 'Live expert sessions and on-demand video recordings',
-      path: '/resources/webinars',
-      icon: <Video className="w-4 h-4 text-indigo-600" />,
-    },
-    {
-      title: 'Help & Documentation',
-      desc: 'Guides, API reference, SSO setup, and best practices',
-      path: '/help',
-      icon: <HelpCircle className="w-4 h-4 text-teal-600" />,
-    },
-  ];
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login');
+  };
 
   return (
     <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-[#E8DDE4]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-18">
-          {/* Left: Brand Logo */}
+          {/* Brand & Primary Campus Links */}
           <div className="flex items-center gap-8">
             <Logo size="md" />
 
-            {/* Desktop Navigation Links */}
-            <nav className="hidden lg:flex items-center gap-1">
-              {/* Solutions Dropdown */}
-              <div
-                className="relative"
-                onMouseEnter={() => setSolutionsOpen(true)}
-                onMouseLeave={() => setSolutionsOpen(false)}
+            <nav className="hidden lg:flex items-center gap-1 text-sm font-semibold text-[#21151E]">
+              <a
+                href="/#workspace"
+                className="px-3 py-2 rounded-lg hover:text-[#FF319F] hover:bg-[#F5EFF2] transition-colors flex items-center gap-1.5"
               >
-                <button
-                  onClick={() => setSolutionsOpen(!solutionsOpen)}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold text-[#21151E] hover:text-[#FF319F] hover:bg-[#F5EFF2] transition-colors"
-                >
-                  Solutions
-                  <ChevronDown className={`w-4 h-4 text-[#756873] transition-transform ${solutionsOpen ? 'rotate-180' : ''}`} />
-                </button>
-
-                {solutionsOpen && (
-                  <div className="absolute top-full left-0 w-84 pt-2 z-50">
-                    <div className="bg-white rounded-2xl border border-[#E8DDE4] shadow-2xl p-2.5 space-y-1">
-                      <div className="px-3 py-1.5 text-[11px] font-bold text-[#756873] uppercase tracking-wider">
-                        Use Cases & Playbooks
-                      </div>
-                      {solutions.map((item) => (
-                        <Link
-                          key={item.title}
-                          to={item.path}
-                          onClick={() => setSolutionsOpen(false)}
-                          className="flex items-start gap-3 p-2.5 rounded-xl hover:bg-[#FFF8F4] group transition-colors"
-                        >
-                          <div className="p-2 rounded-lg bg-[#F5EFF2] group-hover:bg-white border border-[#E8DDE4] shrink-0 mt-0.5">
-                            {item.icon}
-                          </div>
-                          <div>
-                            <p className="text-sm font-bold text-[#3D172D] group-hover:text-[#FF319F] transition-colors">
-                              {item.title}
-                            </p>
-                            <p className="text-xs text-[#756873] leading-snug">{item.desc}</p>
-                          </div>
-                        </Link>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Platform */}
+                <Sparkles className="w-3.5 h-3.5 text-[#FF319F]" />
+                <span>Features</span>
+              </a>
+              <a
+                href="/#portals"
+                className="px-3 py-2 rounded-lg hover:text-[#FF319F] hover:bg-[#F5EFF2] transition-colors"
+              >
+                3 Portals
+              </a>
+              <a
+                href="/#use-cases"
+                className="px-3 py-2 rounded-lg hover:text-[#FF319F] hover:bg-[#F5EFF2] transition-colors"
+              >
+                Classrooms
+              </a>
+              <a
+                href="/#pricing"
+                className="px-3 py-2 rounded-lg hover:text-[#FF319F] hover:bg-[#F5EFF2] transition-colors font-bold text-[#3D172D]"
+              >
+                Pricing (₹)
+              </a>
               <Link
-                to="/platform"
-                className="px-3 py-2 rounded-lg text-sm font-semibold text-[#21151E] hover:text-[#FF319F] hover:bg-[#F5EFF2] transition-colors"
+                to="/join/class"
+                className="px-3 py-2 rounded-lg hover:text-[#FF319F] hover:bg-[#F5EFF2] transition-colors flex items-center gap-1.5"
               >
-                Platform
+                <BookOpen className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Join Class</span>
               </Link>
-
-              {/* Pricing */}
-              <Link
-                to="/pricing"
-                className="px-3 py-2 rounded-lg text-sm font-semibold text-[#21151E] hover:text-[#FF319F] hover:bg-[#F5EFF2] transition-colors"
-              >
-                Pricing
-              </Link>
-
-              {/* Customers */}
-              <Link
-                to="/customers"
-                className="px-3 py-2 rounded-lg text-sm font-semibold text-[#21151E] hover:text-[#FF319F] hover:bg-[#F5EFF2] transition-colors"
-              >
-                Customers
-              </Link>
-
-              {/* Resources Dropdown */}
-              <div
-                className="relative"
-                onMouseEnter={() => setResourcesOpen(true)}
-                onMouseLeave={() => setResourcesOpen(false)}
-              >
-                <button
-                  onClick={() => setResourcesOpen(!resourcesOpen)}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold text-[#21151E] hover:text-[#FF319F] hover:bg-[#F5EFF2] transition-colors"
-                >
-                  Resources
-                  <ChevronDown className={`w-4 h-4 text-[#756873] transition-transform ${resourcesOpen ? 'rotate-180' : ''}`} />
-                </button>
-
-                {resourcesOpen && (
-                  <div className="absolute top-full left-0 w-80 pt-2 z-50">
-                    <div className="bg-white rounded-2xl border border-[#E8DDE4] shadow-2xl p-2.5 space-y-1">
-                      <div className="px-3 py-1.5 text-[11px] font-bold text-[#756873] uppercase tracking-wider">
-                        Knowledge & Events
-                      </div>
-                      {resources.map((item) => (
-                        <Link
-                          key={item.title}
-                          to={item.path}
-                          onClick={() => setResourcesOpen(false)}
-                          className="flex items-start gap-3 p-2.5 rounded-xl hover:bg-[#FFF8F4] group transition-colors"
-                        >
-                          <div className="p-2 rounded-lg bg-[#F5EFF2] group-hover:bg-white border border-[#E8DDE4] shrink-0 mt-0.5">
-                            {item.icon}
-                          </div>
-                          <div>
-                            <p className="text-sm font-bold text-[#3D172D] group-hover:text-[#FF319F] transition-colors">
-                              {item.title}
-                            </p>
-                            <p className="text-xs text-[#756873]">{item.desc}</p>
-                          </div>
-                        </Link>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
             </nav>
           </div>
 
-          {/* Right Action Cluster */}
-          <div className="flex items-center gap-3">
-            {/* Quick Join Code Form */}
-            <form onSubmit={handleQuickJoin} className="hidden md:flex items-center relative">
-              <div className="relative">
-                <Hash className="w-3.5 h-3.5 text-[#756873] absolute left-2.5 top-1/2 -translate-y-1/2" />
+          {/* Right Quick PIN + Auth CTAs */}
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <form onSubmit={handleQuickJoin} className="hidden md:flex items-center">
+              <div className="relative flex items-center">
+                <Hash className="w-3.5 h-3.5 text-[#756873] absolute left-3 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Enter Code (e.g. QUIZ88)"
                   value={quickCode}
                   onChange={(e) => setQuickCode(e.target.value.toUpperCase())}
-                  maxLength={8}
-                  className="w-44 pl-7 pr-12 py-1.5 text-xs font-semibold tracking-wider uppercase rounded-full bg-[#F5EFF2] border border-[#E8DDE4] focus:outline-none focus:border-[#FF319F] focus:bg-white text-[#21151E] placeholder:text-[#756873] placeholder:normal-case transition-all"
+                  placeholder="Enter Quiz PIN"
+                  maxLength={10}
+                  className="w-36 pl-8 pr-14 py-1.5 rounded-full text-xs font-mono font-bold bg-[#F5EFF2] border border-[#E8DDE4] text-[#3D172D] placeholder:text-[#756873] placeholder:font-sans focus:outline-none focus:border-[#FF319F] focus:bg-white transition-all"
                 />
                 <button
                   type="submit"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-[#3D172D] text-white hover:bg-[#FF319F] hover:text-[#3D172D] transition-colors"
+                  className="absolute right-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-[#3D172D] text-white hover:bg-[#FF319F] transition-colors cursor-pointer"
                 >
                   Join
                 </button>
               </div>
             </form>
 
-            {/* Sign In / Role Portal */}
-            <Link
-              to={portalPath}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold text-[#3D172D] bg-[#FFC48A]/40 border border-[#FFC48A] hover:bg-[#FFC48A] transition-colors"
-            >
-              <span>{isAuthenticated ? `${currentUser?.role?.toUpperCase()} Portal` : 'Sign In'}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            {isAuthenticated && currentUser ? (
+              <>
+                <Link
+                  to={portalPath}
+                  className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FFC48A]/50 border border-[#FFC48A] hover:bg-[#FFC48A] transition-colors"
+                >
+                  <span>{roleLabel} Portal</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+                <button
+                  onClick={handleLogout}
+                  title="Sign Out"
+                  className="p-2 rounded-full border border-[#E8DDE4] text-[#756873] hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </>
+            ) : (
+              <>
+                <Link
+                  to="/login"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold text-[#3D172D] bg-[#FFC48A]/40 border border-[#FFC48A] hover:bg-[#FFC48A] transition-colors"
+                >
+                  <span>Sign In</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+                <Link
+                  to="/signup"
+                  className="inline-flex items-center justify-center px-5 py-2 rounded-full text-xs sm:text-sm font-extrabold text-[#3D172D] bg-[#FF319F] shadow-sm shadow-[#FF319F]/30 hover:bg-[#ff4aa8] hover:shadow-md hover:scale-105 transition-all"
+                >
+                  Get Started
+                </Link>
+              </>
+            )}
 
-            {/* Primary CTA */}
-            <Link
-              to="/signup"
-              className="inline-flex items-center justify-center px-4 py-2 rounded-full text-xs sm:text-sm font-extrabold text-[#3D172D] bg-[#FF319F] shadow-sm shadow-[#FF319F]/30 hover:bg-[#ff4aa8] hover:shadow-md hover:shadow-[#FF319F]/40 transition-all"
-            >
-              Start Free Trial
-            </Link>
-
-            {/* Mobile Hamburger Toggle */}
             <button
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="lg:hidden p-2 rounded-lg text-[#3D172D] hover:bg-[#F5EFF2] transition-colors"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="lg:hidden p-2 rounded-lg text-[#3D172D] hover:bg-[#F5EFF2] transition-colors cursor-pointer"
+              aria-label="Toggle navigation"
             >
               {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
@@ -272,13 +150,13 @@ export const Navbar: React.FC = () => {
         </div>
       </div>
 
-      {/* Mobile Drawer Menu */}
+      {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="lg:hidden border-t border-[#E8DDE4] bg-white px-4 pt-3 pb-6 space-y-4">
           <form onSubmit={handleQuickJoin} className="flex gap-2">
             <input
               type="text"
-              placeholder="Enter 6-digit Join Code"
+              placeholder="Enter Live Quiz PIN (e.g. QUIZ88)"
               value={quickCode}
               onChange={(e) => setQuickCode(e.target.value.toUpperCase())}
               className="flex-1 px-3 py-2 text-sm rounded-xl bg-[#F5EFF2] border border-[#E8DDE4]"
@@ -291,66 +169,34 @@ export const Navbar: React.FC = () => {
             </button>
           </form>
 
-          <div className="sm:hidden py-1">
-            <Link
-              to={portalPath}
+          <div className="space-y-1 pt-2 border-t border-[#F5EFF2] text-sm font-bold text-[#21151E]">
+            <a
+              href="/#workspace"
               onClick={() => setMobileMenuOpen(false)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#3D172D] bg-[#FFC48A]/40 border border-[#FFC48A]"
+              className="block px-3 py-2 rounded-lg hover:bg-[#F5EFF2]"
             >
-              <span>{isAuthenticated ? `${currentUser?.role?.toUpperCase()} Portal` : 'Sign In'}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-
-          <div className="space-y-1 pt-2 border-t border-[#F5EFF2]">
-            <Link
-              to="/platform"
+              Features &amp; 21 Question Types
+            </a>
+            <a
+              href="/#portals"
               onClick={() => setMobileMenuOpen(false)}
-              className="block px-3 py-2 text-sm font-bold text-[#21151E] rounded-lg hover:bg-[#F5EFF2]"
+              className="block px-3 py-2 rounded-lg hover:bg-[#F5EFF2]"
             >
-              Platform Overview
-            </Link>
+              Admin, Teacher &amp; Learner Portals
+            </a>
             <Link
-              to="/solutions"
+              to="/join/class"
               onClick={() => setMobileMenuOpen(false)}
-              className="block px-3 py-2 text-sm font-bold text-[#21151E] rounded-lg hover:bg-[#F5EFF2]"
+              className="block px-3 py-2 rounded-lg hover:bg-[#F5EFF2]"
             >
-              Solutions
-            </Link>
-            <Link
-              to="/pricing"
-              onClick={() => setMobileMenuOpen(false)}
-              className="block px-3 py-2 text-sm font-bold text-[#21151E] rounded-lg hover:bg-[#F5EFF2]"
-            >
-              Pricing & Plans
-            </Link>
-            <Link
-              to="/customers"
-              onClick={() => setMobileMenuOpen(false)}
-              className="block px-3 py-2 text-sm font-bold text-[#21151E] rounded-lg hover:bg-[#F5EFF2]"
-            >
-              Customer Stories
-            </Link>
-            <Link
-              to="/resources"
-              onClick={() => setMobileMenuOpen(false)}
-              className="block px-3 py-2 text-sm font-bold text-[#21151E] rounded-lg hover:bg-[#F5EFF2]"
-            >
-              Resources & Blog
+              Join Class by Code
             </Link>
             <Link
               to={portalPath}
               onClick={() => setMobileMenuOpen(false)}
-              className="block px-3 py-2 text-sm font-bold text-[#FF319F] rounded-lg bg-[#FFF8F4]"
+              className="block px-3 py-2 rounded-lg text-[#FF319F] bg-[#FFF8F4]"
             >
-              {isAuthenticated ? `Open ${currentUser?.role?.toUpperCase()} Portal →` : 'Sign In to Portal →'}
-            </Link>
-            <Link
-              to="/login"
-              onClick={() => setMobileMenuOpen(false)}
-              className="block px-3 py-2 text-sm font-semibold text-[#756873] rounded-lg hover:bg-[#F5EFF2]"
-            >
-              Sign In to Account
+              {isAuthenticated ? `Open ${roleLabel} Portal →` : 'Sign In / Demo Accounts →'}
             </Link>
           </div>
         </div>
@@ -358,4 +204,3 @@ export const Navbar: React.FC = () => {
     </header>
   );
 };
-

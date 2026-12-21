@@ -8,14 +8,9 @@ import { ToastContainer } from './components/common/Toast';
 import { publicRoutes } from './routes/public';
 import { authRoutes } from './routes/auth';
 import { adminRoutes } from './routes/admin';
-import { managerRoutes } from './routes/manager';
-import { trainerRoutes } from './routes/trainer';
 import { learnerRoutes } from './routes/learner';
 import { liveRoutes } from './routes/live';
 import { teacherRoutes } from './routes/teacher';
-import { studentRoutes } from './routes/student';
-import { schoolAdminRoutes } from './routes/schoolAdmin';
-import { districtAdminRoutes } from './routes/districtAdmin';
 
 const RouteFallback: React.FC = () => (
   <div className="min-h-screen flex items-center justify-center bg-[#FFF8F4] text-[#3D172D]">
@@ -34,13 +29,8 @@ export const App: React.FC = () => {
                 {publicRoutes}
                 {authRoutes}
                 {adminRoutes}
-                {managerRoutes}
-                {trainerRoutes}
-                {learnerRoutes}
                 {teacherRoutes}
-                {studentRoutes}
-                {schoolAdminRoutes}
-                {districtAdminRoutes}
+                {learnerRoutes}
                 {liveRoutes}
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>

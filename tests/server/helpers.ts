@@ -29,9 +29,7 @@ export async function startTestDb() {
 
 export async function resetTestDb() {
   const collections = mongoose.connection.collections;
-  for (const key of Object.keys(collections)) {
-    await collections[key].deleteMany({});
-  }
+  await Promise.all(Object.values(collections).map((col) => col.deleteMany({})));
   await seedDatabaseIdempotent();
 }
 

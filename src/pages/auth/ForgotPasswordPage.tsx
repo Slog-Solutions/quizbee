@@ -34,7 +34,7 @@ export const ForgotPasswordPage: React.FC = () => {
               <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
               <h2 className="text-xl font-black text-[#3D172D]">Reset Link Sent</h2>
               <p className="text-xs text-[#756873]">
-                We sent a secure password reset link to <strong>{email}</strong>. Check your corporate inbox.
+                We sent a password reset link to <strong>{email}</strong> if an account matches that address.
               </p>
               <Link
                 to="/login"
@@ -48,12 +48,12 @@ export const ForgotPasswordPage: React.FC = () => {
               <div className="text-center space-y-1">
                 <h1 className="text-2xl font-black text-[#3D172D]">Reset Password</h1>
                 <p className="text-xs text-[#756873]">
-                  Enter your corporate email address to receive password reset instructions.
+                  Enter your school or college email address to receive password reset instructions.
                 </p>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#3D172D] mb-1">Corporate Email</label>
+                <label className="block text-xs font-bold text-[#3D172D] mb-1">Academic Email</label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-[#756873] absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
@@ -61,7 +61,7 @@ export const ForgotPasswordPage: React.FC = () => {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     required
-                    placeholder="name@company.com"
+                    placeholder="name@campus.edu"
                     className="w-full pl-9 pr-3 py-2.5 text-xs font-semibold rounded-xl border border-[#E8DDE4]"
                   />
                 </div>
@@ -79,7 +79,7 @@ export const ForgotPasswordPage: React.FC = () => {
       </main>
 
       <footer className="text-center text-xs text-[#756873]">
-        <p>© {new Date().getFullYear()} Quizbee Enterprise Learning</p>
+        <p>© {new Date().getFullYear()} Quizbee School &amp; College Learning</p>
       </footer>
     </div>
   );

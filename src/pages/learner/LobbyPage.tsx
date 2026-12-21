@@ -3,6 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { Logo } from '../../components/common/Logo';
 import { soundManager } from '../../utils/audio';
+import { getPlayerPidForSession, getPlayerToken } from '../../utils/api';
 import {
   Sparkles,
   ArrowRight,
@@ -29,7 +30,9 @@ export const LobbyPage: React.FC = () => {
   }, [cleanCode]);
 
   const session = getSession(cleanCode);
-  const resource = session ? getResource(session.resourceId) : undefined;
+  const resource =
+    (session as any)?.resource ||
+    (session ? getResource(session.resourceId) : undefined);
 
   const [name, setName] = useState(currentUser?.name || '');
   const [selectedAvatar, setSelectedAvatar] = useState('🐝');
@@ -65,6 +68,38 @@ export const LobbyPage: React.FC = () => {
       </div>
     );
   }
+
+  if (session.status === 'completed') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#FFF8F4] p-6 text-center">
+        <div className="bg-white p-8 rounded-3xl border border-[#E8DDE4] shadow-xl max-w-md space-y-4">
+          <Check className="w-12 h-12 text-emerald-600 mx-auto" />
+          <h2 className="text-xl font-bold text-[#3D172D]">Session Already Ended</h2>
+          <p className="text-xs text-[#756873]">
+            Live session <strong>{cleanCode}</strong> ({resource.title}) has concluded and is no longer accepting new participants.
+          </p>
+          <div className="flex items-center justify-center gap-3 pt-2">
+            <Link
+              to="/join"
+              className="px-5 py-2.5 rounded-full text-xs font-bold bg-[#FF319F] text-[#3D172D]"
+            >
+              Join Another PIN
+            </Link>
+            <Link
+              to="/learn"
+              className="px-5 py-2.5 rounded-full text-xs font-bold bg-[#F5EFF2] text-[#3D172D]"
+            >
+              Student Portal
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const existingPid = getPlayerPidForSession(cleanCode);
+  const existingParticipant =
+    existingPid && getPlayerToken() ? session.participants?.[existingPid] : undefined;
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,9 +151,31 @@ export const LobbyPage: React.FC = () => {
               {resource.title}
             </h1>
             <p className="text-xs text-[#756873]">
-              Hosted by <strong className="text-[#3D172D]">{session.hostName}</strong> • {resource.questions.length} items
+              Hosted by <strong className="text-[#3D172D]">{session.hostName}</strong> • {(resource.questions || []).length} items
             </p>
           </div>
+
+          {/* Rejoin Existing Seat Prompt if tab already joined */}
+          {existingParticipant && existingPid && (
+            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3">
+              <div className="text-left min-w-0">
+                <p className="text-xs font-extrabold text-emerald-900 flex items-center gap-1.5">
+                  <UserCheck className="w-4 h-4 shrink-0" />
+                  <span>Already joined as {existingParticipant.name}</span>
+                </p>
+                <p className="text-[11px] text-emerald-700">
+                  Resume your active seat instead of creating a duplicate entry.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate(`/play/${session.joinCode}?pid=${existingPid}`)}
+                className="px-4 py-2 rounded-full text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shrink-0 cursor-pointer"
+              >
+                Rejoin Seat
+              </button>
+            </div>
+          )}
 
           {/* Form */}
           <form onSubmit={handleJoin} className="space-y-6">
@@ -175,7 +232,7 @@ export const LobbyPage: React.FC = () => {
       </main>
 
       <footer className="p-6 text-center text-xs text-[#756873]">
-        <p>Quizbee Enterprise • Safe & Secure Participation</p>
+        <p>Quizbee Campus • Safe &amp; Secure Participation</p>
       </footer>
     </div>
   );

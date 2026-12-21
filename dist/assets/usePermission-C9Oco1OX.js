@@ -1,0 +1,1 @@
+import{n as u,J as c}from"./index-BiNI4Rmb.js";function a(e){const{currentUser:r,isAuthenticated:t,permissions:s}=u();if(!t||!r)return!1;const i=s.length>0?s:c(r);return(Array.isArray(e)?e:[e]).every(n=>i.includes(n))}export{a as u};

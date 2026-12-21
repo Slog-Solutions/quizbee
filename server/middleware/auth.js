@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { userRepo } from '../repositories/userRepo.js';
 import { requirePermission, requireRoles, resolveScope, getUserPermissions } from '../auth/rbac.js';
+import { ensureOrgSubscription } from '../services/planService.js';
 
 const getJwtSecret = () => {
   if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
@@ -53,19 +54,24 @@ export const authenticateToken = async (req, res, next) => {
       message: 'User account no longer exists. Please sign in again.',
     });
   }
-  if (dbUser.status === 'Suspended') {
+  if (dbUser.status === 'Suspended' || dbUser.approvalStatus === 'suspended') {
     return res.status(403).json({
       error: 'Account Suspended',
-      message: 'Your workspace account has been suspended.',
+      message: 'Your campus account has been suspended by an administrator.',
     });
   }
 
+  const orgId = dbUser.orgId || dbUser.organizationId || 'org_campus';
+  const orgSubscription = await ensureOrgSubscription(orgId);
+
   req.user = {
     ...dbUser,
-    orgId: dbUser.orgId || dbUser.organizationId || 'org_acme',
-    organizationId: dbUser.organizationId || dbUser.orgId || 'org_acme',
+    orgId,
+    organizationId: dbUser.organizationId || dbUser.orgId || 'org_campus',
+    approvalStatus: dbUser.approvalStatus || 'active',
   };
-  req.permissions = getUserPermissions(dbUser);
+  req.subscription = orgSubscription;
+  req.permissions = getUserPermissions(dbUser, orgSubscription);
   req.scope = await resolveScope(dbUser);
   next();
 };
@@ -82,8 +88,8 @@ export const generateToken = (user) => {
       email: user.email,
       role: user.role,
       name: user.name,
-      orgId: user.orgId || user.organizationId || 'org_acme',
-      organizationId: user.organizationId || user.orgId || 'org_acme',
+      orgId: user.orgId || user.organizationId || 'org_campus',
+      organizationId: user.organizationId || user.orgId || 'org_campus',
     },
     getJwtSecret(),
     { expiresIn: '15m' }

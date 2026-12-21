@@ -22,4 +22,8 @@ export const assignmentRepo = {
   async updateById(id, updates) {
     return Assignment.findOneAndUpdate({ id }, { $set: updates }, { returnDocument: 'after', lean: true });
   },
+
+  async deleteById(id) {
+    return Assignment.findOneAndDelete({ id }, { lean: true });
+  },
 };

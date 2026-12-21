@@ -223,11 +223,11 @@ export const ChoicePlayer: React.FC<QuestionPlayerProps & { allowMultiple?: bool
               colors[idx % colors.length]
             } ${isChosen ? 'ring-3 ring-[#FF319F] border-[#FF319F]' : ''}`}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <span className="w-7 h-7 rounded-lg bg-black/15 text-xs font-black flex items-center justify-center shrink-0">
                 {String.fromCharCode(65 + idx)}
               </span>
-              <span>{opt.text}</span>
+              <span className="break-words">{opt.text}</span>
             </div>
             {isChosen && <Check className="w-4 h-4 text-[#FF319F] shrink-0" />}
           </button>

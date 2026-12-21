@@ -25,7 +25,7 @@ describe('Phase 1: Resource CRUD & Zero-Leak Answer Serialization', () => {
   });
 
   it('allows trainers to create/update resources while stripping answer keys and drafts from learners', async () => {
-    const { token: trainerToken } = await loginAgent(app, 'trainer@quizbee.com', 'Trainer@123');
+    const { token: trainerToken } = await loginAgent(app, 'teacher@quizbee.com', 'Teacher@123');
     const { token: learnerToken } = await loginAgent(app, 'learner@quizbee.com', 'Learner@123');
 
     // Learner cannot create resources
@@ -116,7 +116,7 @@ describe('Phase 1: Resource CRUD & Zero-Leak Answer Serialization', () => {
   });
 
   it('strips secret keys for short_text, reorder, matching, and categorize questions', async () => {
-    const { token: trainerToken } = await loginAgent(app, 'trainer@quizbee.com', 'Trainer@123');
+    const { token: trainerToken } = await loginAgent(app, 'teacher@quizbee.com', 'Teacher@123');
     const { token: learnerToken } = await loginAgent(app, 'learner@quizbee.com', 'Learner@123');
 
     const created = await request(app)
@@ -193,5 +193,44 @@ describe('Phase 1: Resource CRUD & Zero-Leak Answer Serialization', () => {
     // categorize: detached categories without per-option correlation
     expect(qs[3].categories).toEqual(['Code', 'Human']);
     expect(qs[3].options[0].category).toBeUndefined();
+  });
+
+  it('rejects unsafe javascript: media URLs and clamps extreme question point values', async () => {
+    const { token: teacherToken } = await loginAgent(app, 'teacher@quizbee.com', 'Teacher@123');
+
+    const xssRes = await request(app)
+      .post('/api/resources')
+      .set('Authorization', `Bearer ${teacherToken}`)
+      .send({
+        title: 'XSS Probe Quiz',
+        type: 'quiz',
+        coverImage: 'javascript:alert(1)',
+        questions: [],
+      });
+    expect(xssRes.status).toBe(400);
+
+    const clampRes = await request(app)
+      .post('/api/resources')
+      .set('Authorization', `Bearer ${teacherToken}`)
+      .send({
+        title: 'Bounded Points Check',
+        type: 'quiz',
+        questions: [
+          {
+            id: 'q_clamp_1',
+            type: 'true_false',
+            prompt: 'Extreme points should clamp safely.',
+            points: 999999,
+            timeLimitSeconds: 9000,
+            options: [
+              { id: 'c1', text: 'True', isCorrect: true },
+              { id: 'c2', text: 'False', isCorrect: false },
+            ],
+          },
+        ],
+      });
+    expect(clampRes.status).toBe(201);
+    expect(clampRes.body.questions[0].points).toBe(10000);
+    expect(clampRes.body.questions[0].timeLimitSeconds).toBe(3600);
   });
 });

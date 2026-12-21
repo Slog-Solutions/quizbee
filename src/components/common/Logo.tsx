@@ -47,12 +47,12 @@ export const Logo: React.FC<LogoProps> = ({ variant = 'dark', size = 'md', showT
             Quiz<span className="text-[#FF319F]">bee</span>
           </span>
           <span className="ml-1 px-1.5 py-0.5 text-[10px] uppercase font-bold tracking-wider rounded bg-[#FFC48A]/40 text-[#3D172D] border border-[#FFC48A]">
-            Enterprise
+            Campus
           </span>
         </div>
         {showTagline && (
           <span className="text-[11px] font-medium text-[#756873]">
-            Modern Corporate Learning & AI Training
+            School &amp; College Learning Studio
           </span>
         )}
       </div>

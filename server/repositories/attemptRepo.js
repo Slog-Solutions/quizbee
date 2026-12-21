@@ -1,6 +1,15 @@
 import { Attempt } from '../models/Attempt.js';
 
 export const attemptRepo = {
+  async findAll(filter = {}) {
+    return Attempt.find(filter, '-__v').sort({ createdAt: -1 }).lean();
+  },
+
+  async findById(id) {
+    if (!id) return null;
+    return Attempt.findOne({ id }, '-__v').lean();
+  },
+
   async create(data) {
     const doc = await Attempt.create(data);
     return doc.toObject();
@@ -17,5 +26,13 @@ export const attemptRepo = {
     )
       .sort({ createdAt: -1 })
       .lean();
+  },
+
+  async updateById(id, updates) {
+    return Attempt.findOneAndUpdate(
+      { id },
+      { $set: updates },
+      { returnDocument: 'after', lean: true }
+    );
   },
 };

@@ -32,9 +32,19 @@ export function toPublicResource(
   };
 }
 
-export function toPublicParticipant(participant, { includeAnswers = false } = {}) {
+export function toPublicParticipant(
+  participant,
+  { includeAnswers = false, includeScore = true } = {}
+) {
   if (!participant) return participant;
-  if (includeAnswers) return participant;
-  const { answers, email, ...safe } = participant;
-  return safe;
+  const answeredCount = Object.keys(participant.answers || {}).length;
+  if (includeAnswers && includeScore) {
+    return { ...participant, answeredCount };
+  }
+  const { answers, email, ...withoutAnswers } = participant;
+  if (includeScore) {
+    return { ...withoutAnswers, answeredCount };
+  }
+  const { score: _s, streak: _st, accuracyPercent: _a, ...withoutScore } = withoutAnswers;
+  return { ...withoutScore, answeredCount };
 }

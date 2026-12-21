@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { soundManager } from '../../utils/audio';
@@ -6,15 +6,15 @@ import { getSocket } from '../../utils/socket';
 import { getPlayerToken, getPlayerPidForSession } from '../../utils/api';
 import { QuestionPlayer } from '../../questionTypes/QuestionPlayer';
 import { AccommodationControls } from '../../accommodations/AccommodationProvider';
+import { computeRemainingSeconds } from '../../../shared/sessionTimer';
 import type { SubmissionResponse } from '../../types';
 import {
   Volume2,
   VolumeX,
   Clock,
+  PauseCircle,
   Sparkles,
-  Flame,
   CheckCircle2,
-  XCircle,
   Trophy,
   ArrowRight,
   HelpCircle,
@@ -49,7 +49,10 @@ export const PlayRoomPage: React.FC = () => {
     .trim();
   const session = cleanCode ? getSession(cleanCode) : undefined;
   const directResource = activityId ? getResource(activityId) : undefined;
-  const resource = directResource || (session ? getResource(session.resourceId) : undefined);
+  const resource =
+    directResource ||
+    (session as any)?.resource ||
+    (session ? getResource(session.resourceId) : undefined);
 
   useEffect(() => {
     if (cleanCode && !getSession(cleanCode)) {
@@ -102,31 +105,44 @@ export const PlayRoomPage: React.FC = () => {
   const [questionResponse, setQuestionResponse] = useState<SubmissionResponse | undefined>(undefined);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [feedback, setFeedback] = useState<{
-    isCorrect: boolean;
-    points: number;
+    recorded: boolean;
     needsManualGrading?: boolean;
   } | null>(null);
   const [muted, setMuted] = useState(soundManager.getMuted());
   const [localQuestionIndex, setLocalQuestionIndex] = useState(session?.currentQuestionIndex || 0);
+  const [timeLeft, setTimeLeft] = useState<number>(30);
+  const lastActivitySentRef = useRef<string | null>(null);
 
-  // Join Socket.io learner room on mount using signed playerToken
+  // Join Socket.io learner room on mount & reconnect using signed playerToken
   useEffect(() => {
     const pToken = getPlayerToken();
     if (!pToken || !cleanCode) return;
-    try {
-      getSocket().emit('join-session', {
-        sessionCode: cleanCode,
-        playerToken: pToken,
-        role: 'learner',
-      });
-    } catch {}
+    const socket = getSocket();
+    const joinAsPlayer = () => {
+      try {
+        const latestToken = getPlayerToken();
+        if (!latestToken) return;
+        socket.emit('join-session', {
+          sessionCode: cleanCode,
+          playerToken: latestToken,
+          role: 'learner',
+        });
+      } catch {}
+    };
+    joinAsPlayer();
+    socket.on('connect', joinAsPlayer);
+    return () => {
+      socket.off('connect', joinAsPlayer);
+    };
   }, [cleanCode, participantId]);
 
   // Sync question index when host advances instructor-paced sessions
   useEffect(() => {
     if (!session) return;
     if (session.status === 'completed') {
-      navigate(`/results/${session.joinCode}${participantId ? `?pid=${participantId}` : ''}`);
+      navigate(`/results/${session.joinCode}${participantId ? `?pid=${participantId}` : ''}`, {
+        replace: true,
+      });
       return;
     }
     if (
@@ -141,6 +157,32 @@ export const PlayRoomPage: React.FC = () => {
       setFeedback(null);
     }
   }, [session?.currentQuestionIndex, session?.status, session?.mode]);
+
+  // Synchronize live countdown timer and freeze while paused by instructor
+  useEffect(() => {
+    if (!session || session.status !== 'in_progress') return;
+    const currentQ = (resource?.questions || [])[localQuestionIndex];
+    const extraMult = Number((session as any)?.accommodations?.extraTimeMultiplier) || 1;
+    const initialRemaining = computeRemainingSeconds(session, currentQ, extraMult);
+    setTimeLeft(initialRemaining);
+
+    if (session.isPaused || session.mode !== 'live_instructor') {
+      return;
+    }
+
+    const timer = setInterval(() => {
+      setTimeLeft((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [
+    session?.status,
+    session?.mode,
+    session?.isPaused,
+    session?.questionStartedAt,
+    session?.remainingSecondsOnPause,
+    localQuestionIndex,
+    resource?.id,
+  ]);
 
   if (launchError) {
     return (
@@ -195,19 +237,41 @@ export const PlayRoomPage: React.FC = () => {
     );
   }
 
-  const currentQuestion = resource.questions[localQuestionIndex];
-  const totalQuestions = resource.questions.length;
+  const questionsList = resource.questions || [];
+  const currentQuestion = questionsList[localQuestionIndex];
+  const totalQuestions = questionsList.length;
+
+  const isSelfPacedMode = Boolean(
+    session.selfPlay || session.mode === 'async_assignment' || session.mode === 'live_participant'
+  );
+  const answeredProgress = Math.max(
+    participant.answeredCount ?? 0,
+    Object.keys(participant.answers || {}).length,
+    hasSubmitted ? 1 : 0
+  );
 
   const instantSubmitTypes = new Set(['multiple_choice', 'true_false', 'poll']);
 
   const handlePlayerChange = (nextResp: SubmissionResponse) => {
-    if (hasSubmitted || !currentQuestion) return;
+    if (hasSubmitted || !currentQuestion || session.isPaused) return;
     setQuestionResponse(nextResp);
     if (nextResp.selectedOptionIds) {
       setSelectedOptionIds(nextResp.selectedOptionIds);
     }
     if (instantSubmitTypes.has(currentQuestion.type) && nextResp.selectedOptionIds?.length) {
       void handleAnswerSubmit(nextResp.selectedOptionIds, nextResp);
+      return;
+    }
+    if (session && lastActivitySentRef.current !== currentQuestion.id) {
+      lastActivitySentRef.current = currentQuestion.id;
+      try {
+        getSocket().emit('player-activity', {
+          sessionCode: session.joinCode,
+          playerToken: getPlayerToken(),
+          questionId: currentQuestion.id,
+          active: true,
+        });
+      } catch {}
     }
   };
 
@@ -215,10 +279,10 @@ export const PlayRoomPage: React.FC = () => {
     optionsToSubmit = selectedOptionIds,
     responseToSubmit: SubmissionResponse | undefined = questionResponse
   ) => {
-    if (hasSubmitted || !currentQuestion) return;
+    if (hasSubmitted || !currentQuestion || session.isPaused) return;
     setHasSubmitted(true);
 
-    // Server-authoritative grading only
+    // Server-authoritative grading only — keep score & correctness hidden until test submission
     const result = await submitAnswer(
       session.joinCode,
       participant.id,
@@ -227,17 +291,12 @@ export const PlayRoomPage: React.FC = () => {
       responseToSubmit?.textAnswer,
       responseToSubmit
     );
-    const correct = Boolean(result?.isCorrect);
-    const points = Number(result?.pointsEarned || 0);
     const needsManualGrading = Boolean(result?.needsManualGrading);
 
-    if (correct) {
-      soundManager.playCorrect();
-    } else if (!needsManualGrading) {
-      soundManager.playIncorrect();
-    }
-
-    setFeedback({ isCorrect: correct, points, needsManualGrading });
+    setFeedback({
+      recorded: true,
+      needsManualGrading,
+    });
   };
 
   return (
@@ -249,19 +308,19 @@ export const PlayRoomPage: React.FC = () => {
           <div>
             <p className="text-xs font-bold text-white leading-tight">{participant.name}</p>
             <p className="text-[10px] text-[#FFC48A]">
-              Score: <strong className="font-mono text-white">{participant.score}</strong> pts
+              Answered:{' '}
+              <strong className="font-mono text-white">
+                {answeredProgress} / {totalQuestions || 1}
+              </strong>
             </p>
           </div>
         </div>
 
-        {/* Streaks & Sound Toggle */}
+        {/* Mode & Sound Toggle */}
         <div className="flex items-center gap-3">
-          {participant.streak > 0 && (
-            <div className="flex items-center gap-1 px-3 py-1 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/40 text-xs font-bold animate-bounce">
-              <Flame className="w-3.5 h-3.5 fill-current text-amber-400" />
-              <span>{participant.streak}x Streak!</span>
-            </div>
-          )}
+          <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 text-[10px] font-bold text-[#FFC48A] border border-white/15">
+            In Progress
+          </span>
 
           <button
             onClick={() => {
@@ -283,17 +342,54 @@ export const PlayRoomPage: React.FC = () => {
             <div className="w-24 h-24 rounded-full bg-gradient-to-tr from-[#FF319F] to-[#FFC48A] flex items-center justify-center text-5xl mx-auto shadow-2xl shadow-[#FF319F]/30 animate-pulse">
               {participant.avatar}
             </div>
-            <div className="space-y-2">
+              <div className="space-y-2">
               <h1 className="text-2xl sm:text-3xl font-black text-white">
                 You're in, {participant.name}!
               </h1>
               <p className="text-xs text-[#FFC48A]/80 max-w-sm mx-auto">
-                Keep this screen open. The activity will automatically launch as soon as the trainer clicks "Start".
+                Keep this screen open. The activity will automatically launch as soon as your teacher clicks "Start".
               </p>
             </div>
             <div className="p-3.5 rounded-2xl bg-white/10 border border-white/15 text-xs text-white/70">
               Activity: <strong className="text-white">{resource.title}</strong>
             </div>
+          </div>
+        )}
+
+        {/* STATE 1B: COMPLETED REDIRECT FALLBACK */}
+        {session.status === 'completed' && (
+          <div className="text-center space-y-4">
+            <div className="w-8 h-8 border-4 border-[#FF319F] border-t-transparent rounded-full animate-spin mx-auto" />
+            <h2 className="text-lg font-bold text-white">Wrapping up your score...</h2>
+            <Link
+              to={`/results/${session.joinCode}?pid=${participant.id}`}
+              className="inline-block px-6 py-2.5 rounded-full text-xs font-black bg-[#FF319F] text-[#3D172D]"
+            >
+              View Results
+            </Link>
+          </div>
+        )}
+
+        {/* STATE 1C: NO-QUESTION ACTIVITY (SLIDE / WORKSHEET REVIEW) */}
+        {session.status === 'in_progress' && !currentQuestion && (
+          <div className="w-full max-w-lg bg-white/10 border border-white/15 rounded-3xl p-8 text-center space-y-5">
+            <h2 className="text-xl font-black text-white">{resource.title}</h2>
+            <p className="text-xs text-[#FFC48A]/90">
+              {resource.description || 'Review completed. Click below to record your completion.'}
+            </p>
+            <button
+              type="button"
+              onClick={async () => {
+                if (session.hostId && currentUser?.id && session.hostId === currentUser.id) {
+                  await completeSelfPlaySession(session.joinCode);
+                }
+                navigate(`/results/${session.joinCode}?pid=${participant.id}`);
+              }}
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FFC48A] hover:bg-amber-300 cursor-pointer"
+            >
+              <span>Complete &amp; View Results</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
           </div>
         )}
 
@@ -306,7 +402,23 @@ export const PlayRoomPage: React.FC = () => {
                 <span className="font-bold uppercase tracking-wider">
                   Question {localQuestionIndex + 1} of {totalQuestions}
                 </span>
-                <span className="font-mono">{currentQuestion.points} pts</span>
+                <div className="flex items-center gap-3">
+                  {session.mode === 'live_instructor' && (
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border font-mono font-bold ${
+                        session.isPaused
+                          ? 'bg-amber-400/20 border-amber-400/60 text-amber-200'
+                          : timeLeft <= 5
+                          ? 'bg-rose-500/20 border-rose-400 text-rose-300 animate-pulse'
+                          : 'bg-white/10 border-white/20 text-white'
+                      }`}
+                    >
+                      <Clock className="w-3 h-3" />
+                      <span>{session.isPaused ? `PAUSED · ${timeLeft}s` : `${timeLeft}s`}</span>
+                    </span>
+                  )}
+                  <span className="font-mono">{currentQuestion.points} pts</span>
+                </div>
               </div>
 
               <AccommodationControls compact promptText={currentQuestion.prompt} />
@@ -318,55 +430,48 @@ export const PlayRoomPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Answer Feedback Animation Overlay */}
+            {/* Neutral Answer Recorded Banner (Score & Correct Count Shown After Full Submission) */}
             {hasSubmitted && feedback && (
               <div
-                className={`p-5 rounded-3xl border text-center space-y-2 animate-in zoom-in-95 ${
-                  feedback.needsManualGrading
-                    ? 'bg-amber-950/90 border-amber-500 text-amber-200'
-                    : feedback.isCorrect
-                    ? 'bg-emerald-950/90 border-emerald-500 text-emerald-200'
-                    : 'bg-rose-950/90 border-rose-500 text-rose-200'
-                }`}
+                data-testid="answer-recorded-banner"
+                className="p-5 rounded-3xl border bg-white/10 border-white/25 text-white text-center space-y-1.5 animate-in zoom-in-95"
               >
                 <div className="flex items-center justify-center gap-2">
-                  {feedback.isCorrect || feedback.needsManualGrading ? (
-                    <CheckCircle2 className="w-6 h-6 text-emerald-400" />
-                  ) : (
-                    <XCircle className="w-6 h-6 text-rose-400" />
-                  )}
+                  <CheckCircle2 className="w-5 h-5 text-[#FFC48A]" />
                   <span className="text-base font-black">
                     {feedback.needsManualGrading
-                      ? 'Submitted for instructor review!'
-                      : feedback.isCorrect
-                      ? 'Correct! Excellent response.'
-                      : 'Not quite right this time.'}
+                      ? 'Response Recorded (Pending Review)'
+                      : 'Answer Recorded'}
                   </span>
                 </div>
-                {feedback.isCorrect && (
-                  <p className="text-xs text-emerald-300 font-bold">
-                    +{feedback.points} points awarded!
-                  </p>
-                )}
-                {currentQuestion.explanation && (
-                  <p className="text-xs opacity-90 pt-1 text-white/80">
-                    <strong className="text-white">Explanation: </strong>
-                    {currentQuestion.explanation}
-                  </p>
-                )}
+                <p className="text-xs text-[#FFC48A]/90">
+                  {session.mode === 'live_instructor'
+                    ? 'Your response is saved. Your score and correct count will be shown after the quiz ends.'
+                    : 'Your response is saved. Your score and how many you got correct will appear after you submit the test.'}
+                </p>
+              </div>
+            )}
+
+            {session.isPaused && (
+              <div className="p-5 rounded-3xl bg-amber-500/20 border border-amber-400/50 text-center space-y-2 animate-in fade-in">
+                <PauseCircle className="w-9 h-9 text-amber-300 mx-auto" />
+                <h3 className="text-base font-black text-white">Question Paused by Teacher</h3>
+                <p className="text-xs text-amber-100/90 max-w-md mx-auto">
+                  Your timer is frozen at <strong className="font-mono">{timeLeft}s</strong>. Answering is temporarily locked until your teacher resumes the quiz.
+                </p>
               </div>
             )}
 
             {/* Registry-driven Question Player */}
-            <div className="space-y-3">
+            <div className={`space-y-3 ${session.isPaused ? 'opacity-45 pointer-events-none select-none' : ''}`}>
               <QuestionPlayer
                 question={currentQuestion}
                 value={questionResponse}
                 onChange={handlePlayerChange}
-                disabled={hasSubmitted}
+                disabled={hasSubmitted || Boolean(session.isPaused)}
               />
 
-              {!instantSubmitTypes.has(currentQuestion.type) && !hasSubmitted && (
+              {!instantSubmitTypes.has(currentQuestion.type) && !hasSubmitted && !session.isPaused && (
                 <button
                   type="button"
                   onClick={() => handleAnswerSubmit()}
@@ -380,7 +485,7 @@ export const PlayRoomPage: React.FC = () => {
 
             {/* Next step or wait banner */}
             {hasSubmitted && (
-              session.mode === 'live_participant' || session.mode === 'async_assignment' ? (
+              isSelfPacedMode ? (
                 <button
                   onClick={async () => {
                     if (localQuestionIndex + 1 < totalQuestions) {
@@ -390,22 +495,26 @@ export const PlayRoomPage: React.FC = () => {
                       setHasSubmitted(false);
                       setFeedback(null);
                     } else {
-                      if (session.hostId && currentUser?.id && session.hostId === currentUser.id) {
+                      if (
+                        session.selfPlay ||
+                        session.mode === 'async_assignment' ||
+                        (session.hostId && currentUser?.id && session.hostId === currentUser.id)
+                      ) {
                         await completeSelfPlaySession(session.joinCode);
                       }
-                      navigate(`/results/${session.joinCode}?pid=${participant.id}`);
+                      navigate(`/results/${session.joinCode}?pid=${participant.id}`, { replace: true });
                     }
                   }}
                   className="w-full py-3.5 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FFC48A] hover:bg-amber-300 transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <span>
-                    {localQuestionIndex + 1 < totalQuestions ? 'Next Question' : 'Finish & View Results'}
+                    {localQuestionIndex + 1 < totalQuestions ? 'Next Question' : 'Submit Test & View Results'}
                   </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               ) : (
                 <div className="text-center text-xs text-[#FFC48A] py-2 animate-pulse">
-                  Answer recorded! Waiting for the trainer to advance to the next item...
+                  Answer recorded! Waiting for your teacher to advance to the next item...
                 </div>
               )
             )}

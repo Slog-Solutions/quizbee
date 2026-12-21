@@ -193,7 +193,7 @@ router.post('/', authenticateToken, (req, res) => {
 
     const requestedScope = req.body?.scopeType;
     const scopeType =
-      req.user.role === 'student' || req.user.role === 'learner'
+      req.user.role === 'learner'
         ? 'submission'
         : requestedScope === 'private' || requestedScope === 'submission'
         ? requestedScope
@@ -206,8 +206,6 @@ router.post('/', authenticateToken, (req, res) => {
       size: stored.size,
       ownerId: req.user.id,
       orgId: req.scope.orgId,
-      schoolId: req.scope.schoolIds?.[0] || undefined,
-      districtId: req.scope.districtId || undefined,
       scopeType,
     });
 
@@ -241,9 +239,7 @@ router.get('/:filename', authenticateToken, async (req, res) => {
   }
 
   const isOwner = asset.ownerId === req.user.id;
-  const isStaff = ['admin', 'trainer', 'manager', 'teacher', 'school_admin', 'district_admin'].includes(
-    req.user.role
-  );
+  const isStaff = ['admin', 'teacher'].includes(req.user.role);
 
   if (!isOwner) {
     if (asset.scopeType === 'private') {

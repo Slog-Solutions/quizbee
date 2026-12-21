@@ -10,23 +10,16 @@ export const organizationRepo = {
     return Organization.findOne({ id }, '-__v').lean();
   },
 
-  async findChildSchools(districtId) {
-    if (!districtId) return [];
-    return Organization.find({ parentOrgId: districtId, type: 'school' }, '-__v').lean();
-  },
-
-  async searchSchools(q = '') {
-    const filter = { type: 'school' };
-    const clean = String(q || '').trim();
-    if (clean) {
-      const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      filter.name = { $regex: escaped, $options: 'i' };
-    }
-    return Organization.find(filter, '-__v').sort({ name: 1 }).limit(25).lean();
-  },
-
   async create(data) {
     const doc = await Organization.create(data);
     return doc.toObject();
+  },
+
+  async updateById(id, updates) {
+    return Organization.findOneAndUpdate(
+      { id },
+      { $set: updates },
+      { returnDocument: 'after', lean: true }
+    );
   },
 };

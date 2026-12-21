@@ -3,14 +3,16 @@ import { NavLink, useNavigate } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { Logo } from '../common/Logo';
 import {
-  ShieldCheck,
+  LayoutDashboard,
   UserCog,
-  Workflow,
+  BarChart3,
+  ShieldCheck,
   Settings,
-  CreditCard,
   LogOut,
   Menu,
   Lock,
+  BookOpen,
+  CreditCard,
 } from 'lucide-react';
 
 interface AdminLayoutProps {
@@ -25,11 +27,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, subtitle, child
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const navItems = [
-    { label: 'RBAC & Audit Logs', path: '/admin', icon: <ShieldCheck className="w-4 h-4" /> },
-    { label: 'Members & Roles', path: '/admin/members', icon: <UserCog className="w-4 h-4" /> },
-    { label: 'SSO & Integrations', path: '/admin/integrations', icon: <Workflow className="w-4 h-4" /> },
-    { label: 'Security & Settings', path: '/admin/settings', icon: <Settings className="w-4 h-4" /> },
-    { label: 'Billing & Quotas', path: '/admin/billing', icon: <CreditCard className="w-4 h-4" /> },
+    { label: 'Overview & Progress', path: '/admin', icon: <LayoutDashboard className="w-4 h-4" /> },
+    { label: 'Teachers & Rights', path: '/admin/members', icon: <UserCog className="w-4 h-4" /> },
+    { label: 'Progress Analytics', path: '/admin/progress', icon: <BarChart3 className="w-4 h-4" /> },
+    { label: 'Audit Logs', path: '/admin/audit', icon: <ShieldCheck className="w-4 h-4" /> },
+    { label: 'Plans & Limits', path: '/admin/billing', icon: <CreditCard className="w-4 h-4" /> },
+    { label: 'Campus Settings', path: '/admin/settings', icon: <Settings className="w-4 h-4" /> },
   ];
 
   const SidebarContent = (onClose?: () => void) => (
@@ -43,12 +46,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, subtitle, child
 
       <div className="px-4 py-3 bg-rose-50/60 border-b border-rose-100 flex items-center gap-2 text-[11px] font-bold text-rose-800">
         <Lock className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-        <span>Organization Governance</span>
+        <span className="truncate">{currentUser?.organizationName || 'Campus Governance'}</span>
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
         <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-[#756873] mb-2">
-          Security & Administration
+          Campus Administration
         </p>
         {navItems.map((item) => (
           <NavLink
@@ -68,6 +71,20 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, subtitle, child
             <span>{item.label}</span>
           </NavLink>
         ))}
+
+        <div className="pt-4 mt-4 border-t border-rose-100">
+          <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-[#756873] mb-2">
+            Faculty Workspace
+          </p>
+          <NavLink
+            to="/teacher"
+            onClick={onClose}
+            className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50/70 border border-emerald-200 hover:bg-emerald-100 transition-all"
+          >
+            <BookOpen className="w-4 h-4 text-emerald-600" />
+            <span>Open Teacher Studio</span>
+          </NavLink>
+        </div>
       </nav>
 
       <div className="p-3 border-t border-rose-100">
@@ -80,7 +97,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, subtitle, child
           <div className="flex-1 min-w-0">
             <p className="text-xs font-bold text-[#3D172D] truncate">{currentUser?.name || 'Admin'}</p>
             <p className="text-[10px] text-rose-700 font-bold uppercase tracking-wider truncate">
-              Super Admin
+              Administrator
             </p>
           </div>
           <button
@@ -127,7 +144,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ title, subtitle, child
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black uppercase bg-rose-50 text-rose-700 border border-rose-200">
               <ShieldCheck className="w-3.5 h-3.5 text-rose-600" />
-              <span>Admin Clearance</span>
+              <span>Admin Access</span>
             </span>
           </div>
         </header>

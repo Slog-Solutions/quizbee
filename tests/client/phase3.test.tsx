@@ -172,8 +172,8 @@ describe('Phase 3: Client Question-Type Registry Players, Accommodations & Multi
         email: 'teacher@quizbee.com',
         avatar: '',
         role: 'teacher',
-        organizationId: 'org_oakridge_high',
-        organizationName: 'Oakridge High',
+        organizationId: 'org_campus',
+        organizationName: 'Oakridge College',
       })
     );
 
@@ -184,9 +184,9 @@ describe('Phase 3: Client Question-Type Registry Players, Accommodations & Multi
       type: 'quiz',
       ownerId: 'usr_teacher_1',
       ownerName: 'Sarah Lin',
-      organizationId: 'org_oakridge_high',
+      organizationId: 'org_campus',
       status: 'published',
-      visibility: 'school',
+      visibility: 'org',
       tags: [],
       estimatedMinutes: 10,
       questions: [getDefaultQuestionPayload('multiple_choice', 'q_ed_1')],

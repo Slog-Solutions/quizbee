@@ -1,6 +1,20 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 
+const TeacherRightsSchema = new mongoose.Schema(
+  {
+    canCreateQuizzes: { type: Boolean, default: true },
+    canEditQuizzes: { type: Boolean, default: true },
+    canManageCourses: { type: Boolean, default: true },
+    canManageClasses: { type: Boolean, default: true },
+    canAssignWork: { type: Boolean, default: true },
+    canHostLiveSessions: { type: Boolean, default: true },
+    canUseAiStudio: { type: Boolean, default: true },
+    canViewReports: { type: Boolean, default: true },
+  },
+  { _id: false }
+);
+
 const UserSchema = new mongoose.Schema(
   {
     id: { type: String, required: true, unique: true },
@@ -14,25 +28,42 @@ const UserSchema = new mongoose.Schema(
     avatar: { type: String, default: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150' },
     role: {
       type: String,
-      enum: ['admin', 'trainer', 'manager', 'learner', 'teacher', 'student', 'school_admin', 'district_admin'],
+      enum: ['admin', 'teacher', 'learner'],
       default: 'learner',
       required: true,
     },
-    organizationId: { type: String, default: 'org_acme' },
-    organizationName: { type: String, default: 'Acme Technologies Inc.' },
-    orgId: { type: String, default: 'org_acme', index: true },
-    schoolIds: [{ type: String }],
-    districtId: { type: String, index: true },
+    approvalStatus: {
+      type: String,
+      enum: ['pending', 'active', 'suspended'],
+      default: 'active',
+    },
+    teacherRights: {
+      type: TeacherRightsSchema,
+      default: () => ({
+        canCreateQuizzes: true,
+        canEditQuizzes: true,
+        canManageCourses: true,
+        canManageClasses: true,
+        canAssignWork: true,
+        canHostLiveSessions: true,
+        canUseAiStudio: true,
+        canViewReports: true,
+      }),
+    },
+    organizationId: { type: String, default: 'org_campus' },
+    organizationName: { type: String, default: 'Oakridge College & High School' },
+    orgId: { type: String, default: 'org_campus', index: true },
     authProvider: {
       type: String,
-      enum: ['local', 'google', 'microsoft', 'clever', 'classlink'],
+      enum: ['local', 'google', 'microsoft'],
       default: 'local',
     },
     gradeLevel: { type: String },
     isMinor: { type: Boolean, default: false },
-    department: { type: String, default: 'People & L&D' },
-    jobTitle: { type: String, default: 'Team Member' },
-    status: { type: String, enum: ['Active', 'Pending Invite', 'Suspended'], default: 'Active' },
+    hasUsedFreePlan: { type: Boolean, default: false },
+    department: { type: String, default: 'General Studies' },
+    jobTitle: { type: String, default: 'Student' },
+    status: { type: String, enum: ['Active', 'Pending Approval', 'Suspended'], default: 'Active' },
   },
   { timestamps: true }
 );
@@ -46,6 +77,14 @@ UserSchema.pre('save', async function () {
   }
   if (!this.email) this.email = undefined;
   if (!this.username) this.username = undefined;
+
+  if (this.approvalStatus === 'suspended') {
+    this.status = 'Suspended';
+  } else if (this.approvalStatus === 'pending') {
+    this.status = 'Pending Approval';
+  } else if (!this.status) {
+    this.status = 'Active';
+  }
 
   if (this.isModified('password') && this.password && !this.password.startsWith('$2')) {
     const salt = await bcrypt.genSalt(10);

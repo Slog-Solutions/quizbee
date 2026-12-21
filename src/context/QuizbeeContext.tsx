@@ -4,14 +4,15 @@ import {
   UserRole,
   Resource,
   Course,
-  Group,
+  ClassItem,
+  AssignmentItem,
   Session,
   Report,
-  RoleplayScenario,
   SubmissionResponse,
+  type OrgSubscription,
+  type PlanId,
 } from '../types';
 import type { Permission } from '../../shared/permissions';
-import { INITIAL_ROLEPLAYS } from '../data/mockData';
 import { apiRequest } from '../utils/api';
 import { ToastProvider, ToastMessage, useToast } from './ToastContext';
 import { AuthProvider, useAuth, type RegisterPayload } from './AuthContext';
@@ -19,7 +20,8 @@ import { LiveProvider, useLive } from './LiveContext';
 import {
   useResourcesQuery,
   useCoursesQuery,
-  useGroupsQuery,
+  useClassesQuery,
+  useAssignmentsQuery,
   useReportsQuery,
   useUsersQuery,
   useSessionsQuery,
@@ -32,12 +34,28 @@ interface QuizbeeContextType {
   currentUser: User | null;
   token: string | null;
   permissions: readonly Permission[];
+  subscription: OrgSubscription | null;
+  isPlanExhausted: boolean;
+  refreshAuthSession: () => Promise<void>;
+  activateFreePlan: (
+    organizationName?: string
+  ) => Promise<{ success: boolean; error?: string; subscription?: OrgSubscription }>;
+  applyAuthSession: (
+    token: string,
+    user: User,
+    serverPermissions?: readonly Permission[],
+    nextSubscription?: OrgSubscription | null
+  ) => void;
+  purchasePlan: (
+    planId: PlanId,
+    paymentMethod?: string
+  ) => Promise<{ success: boolean; error?: string; subscription?: OrgSubscription }>;
+  updateSubscriptionState: (sub: OrgSubscription | null) => void;
   isAuthenticated: boolean;
   isLoadingAuth: boolean;
   login: (loginId: string, password: string) => Promise<{ success: boolean; error?: string; rolePortal?: string }>;
-  register: (payload: RegisterPayload) => Promise<{ success: boolean; error?: string; rolePortal?: string }>;
+  register: (payload: RegisterPayload) => Promise<{ success: boolean; error?: string; rolePortal?: string; user?: User }>;
   logout: () => Promise<void>;
-  switchRole: (role: UserRole) => void;
   updateCurrentUser: (userData: Partial<User>) => void;
   allUsers: User[];
   updateUserRole: (userId: string, newRole: UserRole) => Promise<void>;
@@ -45,7 +63,9 @@ interface QuizbeeContextType {
 
   resources: Resource[];
   getResource: (id: string) => Resource | undefined;
-  addResource: (resource: Omit<Resource, 'id' | 'createdAt' | 'updatedAt'>) => Promise<Resource | null>;
+  addResource: (
+    resource: Omit<Resource, 'id' | 'createdAt' | 'updatedAt'> & { aiDraftReceipt?: string }
+  ) => Promise<Resource | null>;
   updateResource: (id: string, updates: Partial<Resource>) => Promise<void>;
   deleteResource: (id: string) => Promise<void>;
   duplicateResource: (id: string) => Promise<Resource | null>;
@@ -55,11 +75,19 @@ interface QuizbeeContextType {
   addCourse: (course: Omit<Course, 'id' | 'createdAt' | 'updatedAt'>) => Promise<Course | null>;
   updateCourse: (id: string, updates: Partial<Course>) => Promise<void>;
 
-  groups: Group[];
-  getGroup: (id: string) => Group | undefined;
-  addGroup: (group: Omit<Group, 'id' | 'createdAt' | 'memberCount' | 'members'>) => Promise<Group | null>;
-  addMemberToGroup: (groupId: string, member: { name: string; email: string; role: string }) => Promise<void>;
-  importMembersToGroup: (groupId: string, members: { name: string; email: string; role: string }[]) => Promise<void>;
+  classes: ClassItem[];
+  addClass: (cls: { name: string; subject: string; gradeLevel: string; color?: string }) => Promise<ClassItem | null>;
+
+  assignments: AssignmentItem[];
+  createAssignment: (payload: {
+    resourceId: string;
+    classId?: string;
+    courseId?: string;
+    assigneeIds?: string[];
+    dueDate: string;
+    mandatory?: boolean;
+    passingScorePercent?: number;
+  }) => Promise<{ assignedCount: number; assignments: AssignmentItem[] } | null>;
 
   sessions: Record<string, Session>;
   getSession: (joinCodeOrId: string) => Session | undefined;
@@ -83,18 +111,21 @@ interface QuizbeeContextType {
     selectedOptionIds: string[],
     textAnswer?: string,
     response?: SubmissionResponse
-  ) => Promise<{ isCorrect?: boolean; pointsEarned?: number; needsManualGrading?: boolean } | null>;
+  ) => Promise<{
+    recorded?: boolean;
+    needsManualGrading?: boolean;
+    answeredCount?: number;
+    totalQuestions?: number;
+  } | null>;
   startSession: (joinCode: string) => Promise<void>;
   advanceSessionQuestion: (joinCode: string, totalQuestions?: number) => Promise<void>;
+  togglePauseSession: (joinCode: string, remainingSeconds?: number) => Promise<void>;
   toggleRevealAnswers: (joinCode: string) => Promise<void>;
   toggleLeaderboard: (joinCode: string) => void;
   endSession: (joinCode: string) => Promise<Report | null>;
 
   reports: Report[];
   getReport: (id: string) => Report | undefined;
-
-  roleplayScenarios: RoleplayScenario[];
-  getRoleplayScenario: (id: string) => RoleplayScenario | undefined;
 
   toasts: ToastMessage[];
   addToast: (toast: Omit<ToastMessage, 'id'>) => void;
@@ -111,26 +142,25 @@ const QuizbeeFacadeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const live = useLive();
   const queryClient = useQueryClient();
 
-  const canListUsers =
-    auth.isAuthenticated &&
-    Boolean(
-      auth.currentUser &&
-        ['admin', 'manager', 'school_admin', 'district_admin'].includes(auth.currentUser.role)
-    );
+  const canListUsers = auth.isAuthenticated && auth.permissions.includes('org.users.read');
+  const canReadClasses = auth.isAuthenticated && auth.permissions.includes('class.read');
+  const canReadReports = auth.isAuthenticated && auth.permissions.includes('report.read');
+  const canReadSessions = auth.isAuthenticated && auth.permissions.includes('session.read');
 
   const resourcesQuery = useResourcesQuery(auth.isAuthenticated);
   const coursesQuery = useCoursesQuery(auth.isAuthenticated);
-  const groupsQuery = useGroupsQuery(auth.isAuthenticated);
-  const reportsQuery = useReportsQuery(auth.isAuthenticated);
+  const classesQuery = useClassesQuery(canReadClasses);
+  const assignmentsQuery = useAssignmentsQuery(auth.isAuthenticated);
+  const reportsQuery = useReportsQuery(canReadReports);
   const usersQuery = useUsersQuery(canListUsers);
-  const sessionsQuery = useSessionsQuery(auth.isAuthenticated);
+  const sessionsQuery = useSessionsQuery(canReadSessions);
 
   const resources = resourcesQuery.data || [];
   const courses = coursesQuery.data || [];
-  const groups = groupsQuery.data || [];
+  const classes = classesQuery.data || [];
+  const assignments = assignmentsQuery.data || [];
   const reports = reportsQuery.data || [];
   const allUsers = usersQuery.data || [];
-  const roleplayScenarios = INITIAL_ROLEPLAYS;
 
   const sessions = useMemo(() => {
     const merged: Record<string, Session> = {};
@@ -142,14 +172,6 @@ const QuizbeeFacadeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     return merged;
   }, [sessionsQuery.data, live.sessions]);
-
-  const switchRole = (_role: UserRole) => {
-    toast.addToast({
-      type: 'info',
-      title: 'Role Switching Requires Authentication',
-      message: 'Please sign in with the target role account or ask an Admin to update RBAC assignments.',
-    });
-  };
 
   const updateUserRole = async (userId: string, newRole: UserRole) => {
     const { ok, data } = await apiRequest<{ success?: boolean; user?: User; error?: string }>(
@@ -190,23 +212,30 @@ const QuizbeeFacadeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const addResource = async (
-    resData: Omit<Resource, 'id' | 'createdAt' | 'updatedAt'>
+    resData: Omit<Resource, 'id' | 'createdAt' | 'updatedAt'> & { aiDraftReceipt?: string }
   ): Promise<Resource | null> => {
-    const { ok, data } = await apiRequest<Resource>('/api/resources', {
+    const { ok, status, data } = await apiRequest<
+      Resource & { error?: string; subscription?: OrgSubscription }
+    >('/api/resources', {
       method: 'POST',
       body: JSON.stringify(resData),
     });
     if (ok && data?.id) {
       queryClient.setQueryData<Resource[]>(['resources'], (prev = []) => [data, ...prev]);
       toast.addToast({ type: 'success', title: 'Created!', message: `"${data.title}" saved to library.` });
+      void auth.refreshAuthSession();
       return data;
     }
-    toast.addToast({ type: 'error', title: 'Save Failed', message: 'Could not create resource.' });
+    if (status === 402 || (data as any)?.subscription) {
+      if ((data as any)?.subscription) auth.updateSubscriptionState((data as any).subscription);
+      else void auth.refreshAuthSession();
+    }
+    toast.addToast({ type: 'error', title: 'Save Failed', message: (data as any)?.error || 'Could not create resource.' });
     return null;
   };
 
   const updateResource = async (id: string, updates: Partial<Resource>) => {
-    const { ok, data } = await apiRequest<Resource>(`/api/resources/${id}`, {
+    const { ok, data } = await apiRequest<Resource & { error?: string }>(`/api/resources/${id}`, {
       method: 'PUT',
       body: JSON.stringify(updates),
     });
@@ -215,17 +244,17 @@ const QuizbeeFacadeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         prev.map((r) => (r.id === id ? data : r))
       );
     } else {
-      toast.addToast({ type: 'error', title: 'Update Failed', message: 'Could not update resource.' });
+      toast.addToast({ type: 'error', title: 'Update Failed', message: (data as any)?.error || 'Could not update resource.' });
     }
   };
 
   const deleteResource = async (id: string) => {
-    const { ok } = await apiRequest(`/api/resources/${id}`, { method: 'DELETE' });
+    const { ok, data } = await apiRequest<{ error?: string }>(`/api/resources/${id}`, { method: 'DELETE' });
     if (ok) {
       queryClient.setQueryData<Resource[]>(['resources'], (prev = []) => prev.filter((r) => r.id !== id));
       toast.addToast({ type: 'info', title: 'Resource Deleted', message: 'Removed from library.' });
     } else {
-      toast.addToast({ type: 'error', title: 'Delete Failed', message: 'Could not delete resource.' });
+      toast.addToast({ type: 'error', title: 'Delete Failed', message: data?.error || 'Could not delete resource.' });
     }
   };
 
@@ -245,16 +274,23 @@ const QuizbeeFacadeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const addCourse = async (
     courseData: Omit<Course, 'id' | 'createdAt' | 'updatedAt'>
   ): Promise<Course | null> => {
-    const { ok, data } = await apiRequest<Course>('/api/courses', {
+    const { ok, status, data } = await apiRequest<
+      Course & { error?: string; subscription?: OrgSubscription }
+    >('/api/courses', {
       method: 'POST',
       body: JSON.stringify(courseData),
     });
     if (ok && data?.id) {
       queryClient.setQueryData<Course[]>(['courses'], (prev = []) => [data, ...prev]);
       toast.addToast({ type: 'success', title: 'Course Created', message: data.title });
+      void auth.refreshAuthSession();
       return data;
     }
-    toast.addToast({ type: 'error', title: 'Course Creation Failed' });
+    if (status === 402 || (data as any)?.subscription) {
+      if ((data as any)?.subscription) auth.updateSubscriptionState((data as any).subscription);
+      else void auth.refreshAuthSession();
+    }
+    toast.addToast({ type: 'error', title: 'Course Creation Failed', message: (data as any)?.error });
     return null;
   };
 
@@ -270,54 +306,57 @@ const QuizbeeFacadeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
-  const getGroup = (id: string) => groups.find((g) => g.id === id);
-
-  const addGroup = async (
-    groupData: Omit<Group, 'id' | 'createdAt' | 'memberCount' | 'members'>
-  ): Promise<Group | null> => {
-    const { ok, data } = await apiRequest<Group>('/api/groups', {
+  const addClass = async (cls: { name: string; subject: string; gradeLevel: string; color?: string }) => {
+    const { ok, status, data } = await apiRequest<
+      ClassItem & { error?: string; subscription?: OrgSubscription }
+    >('/api/classes', {
       method: 'POST',
-      body: JSON.stringify(groupData),
+      body: JSON.stringify(cls),
     });
     if (ok && data?.id) {
-      queryClient.setQueryData<Group[]>(['groups'], (prev = []) => [data, ...prev]);
-      toast.addToast({ type: 'success', title: 'Team Created', message: data.name });
+      queryClient.setQueryData<ClassItem[]>(['classes'], (prev = []) => [data, ...prev]);
+      toast.addToast({ type: 'success', title: 'Class Created', message: `${data.name} (${data.joinCode})` });
+      void auth.refreshAuthSession();
       return data;
     }
-    toast.addToast({ type: 'error', title: 'Team Creation Failed' });
+    if (status === 402 || (data as any)?.subscription) {
+      if ((data as any)?.subscription) auth.updateSubscriptionState((data as any).subscription);
+      else void auth.refreshAuthSession();
+    }
+    toast.addToast({ type: 'error', title: 'Class Creation Failed', message: (data as any)?.error });
     return null;
   };
 
-  const addMemberToGroup = async (groupId: string, member: { name: string; email: string; role: string }) => {
-    const { ok, data } = await apiRequest<{ success?: boolean; group?: Group }>(`/api/groups/${groupId}/members`, {
+  const createAssignment: QuizbeeContextType['createAssignment'] = async (payload) => {
+    const { ok, status, data } = await apiRequest<{
+      success?: boolean;
+      assignedCount?: number;
+      assignments?: AssignmentItem[];
+      error?: string;
+      subscription?: OrgSubscription;
+    }>('/api/assignments', {
       method: 'POST',
-      body: JSON.stringify(member),
+      body: JSON.stringify(payload),
     });
-    if (ok && data?.group) {
-      queryClient.setQueryData<Group[]>(['groups'], (prev = []) =>
-        prev.map((g) => (g.id === groupId ? data.group! : g))
-      );
-      toast.addToast({ type: 'success', title: 'Member Added', message: member.name });
+    if (ok && data?.success) {
+      queryClient.invalidateQueries({ queryKey: ['assignments'] });
+      toast.addToast({
+        type: 'success',
+        title: 'Assignment Created',
+        message: `Assigned to ${data.assignedCount || 0} learner(s).`,
+      });
+      void auth.refreshAuthSession();
+      return {
+        assignedCount: data.assignedCount || 0,
+        assignments: data.assignments || [],
+      };
     }
-  };
-
-  const importMembersToGroup = async (
-    groupId: string,
-    members: { name: string; email: string; role: string }[]
-  ) => {
-    const { ok, data } = await apiRequest<{ success?: boolean; count?: number; group?: Group }>(
-      `/api/groups/${groupId}/members`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ members }),
-      }
-    );
-    if (ok && data?.group) {
-      queryClient.setQueryData<Group[]>(['groups'], (prev = []) =>
-        prev.map((g) => (g.id === groupId ? data.group! : g))
-      );
-      toast.addToast({ type: 'success', title: 'Bulk Import Complete', message: `${members.length} members imported.` });
+    if (status === 402 || data?.subscription) {
+      if (data?.subscription) auth.updateSubscriptionState(data.subscription);
+      else void auth.refreshAuthSession();
     }
+    toast.addToast({ type: 'error', title: 'Assignment Failed', message: data?.error || 'Could not assign work.' });
+    return null;
   };
 
   const getSession = (joinCodeOrId: string) => {
@@ -344,6 +383,7 @@ const QuizbeeFacadeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   ) => {
     const created = await live.createSession(resourceId, mode, settings);
     queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    void auth.refreshAuthSession();
     return created;
   };
 
@@ -356,12 +396,12 @@ const QuizbeeFacadeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ]);
       queryClient.invalidateQueries({ queryKey: ['reports'] });
       queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      queryClient.invalidateQueries({ queryKey: ['assignments'] });
     }
     return report;
   };
 
   const getReport = (id: string) => reports.find((r) => r.id === id);
-  const getRoleplayScenario = (id: string) => roleplayScenarios.find((rp) => rp.id === id);
 
   const resetDemoData = () => {
     queryClient.invalidateQueries();
@@ -378,12 +418,18 @@ const QuizbeeFacadeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         currentUser: auth.currentUser,
         token: auth.token,
         permissions: auth.permissions,
+        subscription: auth.subscription,
+        isPlanExhausted: auth.isPlanExhausted,
+        refreshAuthSession: auth.refreshAuthSession,
+        activateFreePlan: auth.activateFreePlan,
+        applyAuthSession: auth.applyAuthSession,
+        purchasePlan: auth.purchasePlan,
+        updateSubscriptionState: auth.updateSubscriptionState,
         isAuthenticated: auth.isAuthenticated,
         isLoadingAuth: auth.isLoadingAuth,
         login: auth.login,
         register: auth.register,
         logout: auth.logout,
-        switchRole,
         updateCurrentUser: auth.updateCurrentUser,
         allUsers,
         updateUserRole,
@@ -401,11 +447,11 @@ const QuizbeeFacadeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         addCourse,
         updateCourse,
 
-        groups,
-        getGroup,
-        addGroup,
-        addMemberToGroup,
-        importMembersToGroup,
+        classes,
+        addClass,
+
+        assignments,
+        createAssignment,
 
         sessions,
         getSession,
@@ -417,15 +463,13 @@ const QuizbeeFacadeProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         submitAnswer: live.submitAnswer,
         startSession: live.startSession,
         advanceSessionQuestion: live.advanceSessionQuestion,
+        togglePauseSession: live.togglePauseSession,
         toggleRevealAnswers: live.toggleRevealAnswers,
         toggleLeaderboard: live.toggleLeaderboard,
         endSession,
 
         reports,
         getReport,
-
-        roleplayScenarios,
-        getRoleplayScenario,
 
         toasts: toast.toasts,
         addToast: toast.addToast,

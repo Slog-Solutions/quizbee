@@ -5,7 +5,6 @@ import { Organization } from '../models/Organization.js';
 import { User } from '../models/User.js';
 import { Resource } from '../models/Resource.js';
 import { Course } from '../models/Course.js';
-import { Group } from '../models/Group.js';
 import { Class } from '../models/Class.js';
 import { Standard } from '../models/Standard.js';
 import { StudentProfile } from '../models/StudentProfile.js';
@@ -17,8 +16,8 @@ import { AuditEvent } from '../models/AuditEvent.js';
 
 /**
  * Seeds the MongoDB instance configured by server/.env (or process.env.MONGO_URI)
- * with all initial organizations, demo credentials, quizzes, courses, classes,
- * groups, standards, sessions, reports, and assignments.
+ * with initial school/college organizations, 3-role accounts, quizzes, courses,
+ * classes, standards, sessions, reports, and assignments.
  */
 async function runSeed() {
   const uri = process.env.MONGO_URI;
@@ -40,7 +39,6 @@ async function runSeed() {
     ['users', User],
     ['resources', Resource],
     ['courses', Course],
-    ['groups', Group],
     ['classes', Class],
     ['standards', Standard],
     ['studentprofiles', StudentProfile],

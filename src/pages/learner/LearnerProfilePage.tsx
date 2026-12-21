@@ -1,184 +1,203 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Sliders, Volume2, Eye, Sparkles, Clock } from 'lucide-react';
 import { useQuizbee } from '../../context/QuizbeeContext';
-import { Logo } from '../../components/common/Logo';
-import { ArrowLeft, Sliders, Volume2, Eye, Type, Save } from 'lucide-react';
+import { useAccommodations } from '../../accommodations/AccommodationProvider';
+import { apiRequest } from '../../utils/api';
+
+const AVATAR_OPTIONS = ['🐝', '🦉', '🦊', '🚀', '🎓', '📚', '⚡', '🌟'];
 
 export const LearnerProfilePage: React.FC = () => {
-  const { currentUser, addToast } = useQuizbee();
+  const { currentUser, updateCurrentUser, addToast } = useQuizbee();
+  const { accommodations, updateAccommodations, speakText } = useAccommodations();
+  const [savingAvatar, setSavingAvatar] = useState(false);
 
-  const [textSize, setTextSize] = useState<'normal' | 'large' | 'extra_large'>(() => {
+  const handleAvatarChange = async (emoji: string) => {
+    setSavingAvatar(true);
     try {
-      return JSON.parse(localStorage.getItem('quizbee_v1_accessibility') || '{}').textSize || 'normal';
-    } catch {
-      return 'normal';
+      const { ok } = await apiRequest('/api/learn/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({ avatar: emoji }),
+      });
+      if (ok) {
+        updateCurrentUser({ avatar: emoji });
+        addToast({
+          title: 'Study Avatar Updated',
+          message: `Selected ${emoji} for live sessions and leaderboards.`,
+          type: 'success',
+        });
+      }
+    } finally {
+      setSavingAvatar(false);
     }
-  });
-  const [highContrast, setHighContrast] = useState(() => {
-    try {
-      return Boolean(JSON.parse(localStorage.getItem('quizbee_v1_accessibility') || '{}').highContrast);
-    } catch {
-      return false;
-    }
-  });
-  const [dyslexiaFont, setDyslexiaFont] = useState(() => {
-    try {
-      return Boolean(JSON.parse(localStorage.getItem('quizbee_v1_accessibility') || '{}').dyslexiaFont);
-    } catch {
-      return false;
-    }
-  });
-  const [readAloud, setReadAloud] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('quizbee_v1_accessibility') || '{}');
-      return saved.readAloud !== undefined ? Boolean(saved.readAloud) : true;
-    } catch {
-      return true;
-    }
-  });
+  };
 
-  const handleSave = () => {
-    localStorage.setItem(
-      'quizbee_v1_accessibility',
-      JSON.stringify({ textSize, highContrast, dyslexiaFont, readAloud })
-    );
+  const handleToggle = async (patch: Parameters<typeof updateAccommodations>[0]) => {
+    await updateAccommodations(patch);
     addToast({
+      title: 'Preference Saved',
+      message: 'Updated your learning accessibility settings.',
       type: 'success',
-      title: 'Accessibility Preferences Saved',
-      message: 'Settings persisted and applied to your future activity sessions.',
     });
   };
 
   return (
-    <div className="min-h-screen bg-[#FFF8F4] flex flex-col justify-between">
-      <header className="h-16 bg-white border-b border-[#E8DDE4] px-4 sm:px-8 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-4">
-          <Link to="/learn" className="p-2 rounded-xl text-[#756873] hover:text-[#3D172D]">
-            <ArrowLeft className="w-5 h-5" />
-          </Link>
-          <Logo size="sm" />
-        </div>
-        <Link to="/learn" className="text-xs font-bold text-[#FF319F] hover:underline">
-          Back to Portal
-        </Link>
-      </header>
-
-      <main className="flex-1 max-w-3xl w-full mx-auto p-4 sm:p-8 space-y-6">
-        <div className="bg-white rounded-3xl border border-[#E8DDE4] p-6 sm:p-8 shadow-xs space-y-6">
+    <div className="p-4 sm:p-8 max-w-3xl mx-auto space-y-6">
+      <div className="bg-white rounded-3xl border border-[#E8DDE4] p-6 sm:p-8 shadow-xs space-y-6">
+        {/* Identity & Study Avatar */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-[#F5EFF2]">
           <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-[#FF319F]">
-              Learner Accommodations & Preferences
-            </span>
-            <h1 className="text-2xl font-black text-[#3D172D] mt-1">
-              Accessibility & Learning Settings
-            </h1>
-            <p className="text-xs text-[#756873]">
-              Personalize font size, auditory cues, and visual contrast for your optimal learning experience.
+            <h1 className="text-xl font-black text-[#3D172D]">Accessibility &amp; Study Profile</h1>
+            <p className="text-xs text-[#756873] mt-1">
+              {currentUser?.name} • {currentUser?.email || currentUser?.username} •{' '}
+              {currentUser?.organizationName || 'Campus'}
             </p>
           </div>
+        </div>
 
-          <div className="space-y-4 text-xs">
-            {/* Text Size */}
-            <div className="p-4 rounded-2xl bg-[#F5EFF2] space-y-2">
-              <label className="font-bold text-[#3D172D] flex items-center gap-2">
-                <Type className="w-4 h-4 text-[#FF319F]" />
-                <span>Text Sizing</span>
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { id: 'normal', label: 'Standard (16px)' },
-                  { id: 'large', label: 'Large (18px)' },
-                  { id: 'extra_large', label: 'Extra Large (22px)' },
-                ].map((size) => (
-                  <button
-                    key={size.id}
-                    type="button"
-                    onClick={() => setTextSize(size.id as typeof textSize)}
-                    className={`py-2 rounded-xl font-bold transition-all ${
-                      textSize === size.id
-                        ? 'bg-[#3D172D] text-white'
-                        : 'bg-white text-[#756873] border border-[#E8DDE4]'
-                    }`}
-                  >
-                    {size.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Read Aloud Voice Support */}
-            <label className="flex items-center justify-between p-4 rounded-2xl border border-[#E8DDE4] hover:bg-[#F5EFF2] cursor-pointer">
-              <div className="space-y-0.5">
-                <p className="font-bold text-[#3D172D] flex items-center gap-1.5">
-                  <Volume2 className="w-4 h-4 text-emerald-600" />
-                  <span>Read Aloud Questions (Speech Synthesis)</span>
-                </p>
-                <p className="text-[11px] text-[#756873]">
-                  Automatically vocalize question prompts and choice descriptions
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={readAloud}
-                onChange={(e) => setReadAloud(e.target.checked)}
-                className="w-4 h-4 accent-[#FF319F]"
-              />
-            </label>
-
-            {/* Dyslexia Friendly Font */}
-            <label className="flex items-center justify-between p-4 rounded-2xl border border-[#E8DDE4] hover:bg-[#F5EFF2] cursor-pointer">
-              <div className="space-y-0.5">
-                <p className="font-bold text-[#3D172D] flex items-center gap-1.5">
-                  <Eye className="w-4 h-4 text-indigo-600" />
-                  <span>Dyslexia-Friendly High-Legibility Font Mode</span>
-                </p>
-                <p className="text-[11px] text-[#756873]">
-                  Increases character spacing and heavily weighted baselines
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={dyslexiaFont}
-                onChange={(e) => setDyslexiaFont(e.target.checked)}
-                className="w-4 h-4 accent-[#FF319F]"
-              />
-            </label>
-
-            {/* High Contrast */}
-            <label className="flex items-center justify-between p-4 rounded-2xl border border-[#E8DDE4] hover:bg-[#F5EFF2] cursor-pointer">
-              <div className="space-y-0.5">
-                <p className="font-bold text-[#3D172D]">
-                  High Contrast Colors (WCAG AAA)
-                </p>
-                <p className="text-[11px] text-[#756873]">
-                  Maximizes color contrast ratios on answer buttons
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={highContrast}
-                onChange={(e) => setHighContrast(e.target.checked)}
-                className="w-4 h-4 accent-[#FF319F]"
-              />
-            </label>
-          </div>
-
-          <div className="flex justify-end pt-4 border-t border-[#F5EFF2]">
-            <button
-              onClick={handleSave}
-              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8]"
-            >
-              <Save className="w-4 h-4" />
-              <span>Save Preferences</span>
-            </button>
+        <div className="space-y-2.5">
+          <p className="text-xs font-extrabold uppercase tracking-wider text-[#3D172D]">
+            Leaderboard Study Avatar
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {AVATAR_OPTIONS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                disabled={savingAvatar}
+                onClick={() => handleAvatarChange(emoji)}
+                className={`w-11 h-11 rounded-2xl border-2 text-xl flex items-center justify-center cursor-pointer transition-all ${
+                  currentUser?.avatar === emoji
+                    ? 'border-[#FF319F] bg-pink-50 scale-105'
+                    : 'border-[#E8DDE4] bg-[#FFF8F4] hover:border-[#3D172D]/30'
+                }`}
+              >
+                {emoji}
+              </button>
+            ))}
           </div>
         </div>
-      </main>
 
-      <footer className="p-6 text-center text-xs text-[#756873]">
-        <p>© {new Date().getFullYear()} Quizbee Inclusive Workplace Learning</p>
-      </footer>
+        {/* Accommodations */}
+        <div className="space-y-4 pt-4 border-t border-[#F5EFF2] text-xs">
+          <div className="flex items-center gap-2">
+            <Sliders className="w-4 h-4 text-[#FF319F]" />
+            <h2 className="text-sm font-black text-[#3D172D] uppercase tracking-wider">
+              Reading, Timing &amp; Sensory Accommodations
+            </h2>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-[#FFF8F4] border border-[#E8DDE4] space-y-2">
+            <p className="font-bold text-[#3D172D]">Text Size Scale</p>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { scale: 1, label: 'Standard (100%)' },
+                { scale: 1.15, label: 'Large (115%)' },
+                { scale: 1.3, label: 'Extra Large (130%)' },
+              ].map((opt) => (
+                <button
+                  key={opt.scale}
+                  type="button"
+                  onClick={() => handleToggle({ fontScale: opt.scale })}
+                  className={`py-2 rounded-xl font-bold cursor-pointer ${
+                    Math.abs((accommodations.fontScale || 1) - opt.scale) < 0.05
+                      ? 'bg-[#3D172D] text-white'
+                      : 'bg-white text-[#756873] border border-[#E8DDE4]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-[#FFF8F4] border border-[#E8DDE4] space-y-2">
+            <p className="font-bold text-[#3D172D] flex items-center gap-1.5">
+              <Clock className="w-4 h-4 text-[#FF319F]" />
+              <span>Extended Quiz Timer</span>
+            </p>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { mult: 1, label: 'Standard (1.0x)' },
+                { mult: 1.5, label: '1.5x Time' },
+                { mult: 2, label: '2.0x Time' },
+              ].map((opt) => (
+                <button
+                  key={opt.mult}
+                  type="button"
+                  onClick={() => handleToggle({ extraTimeMultiplier: opt.mult })}
+                  className={`py-2 rounded-xl font-bold cursor-pointer ${
+                    Math.abs((accommodations.extraTimeMultiplier || 1) - opt.mult) < 0.05
+                      ? 'bg-[#3D172D] text-white'
+                      : 'bg-white text-[#756873] border border-[#E8DDE4]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="flex items-center justify-between p-4 rounded-2xl border border-[#E8DDE4] hover:bg-[#FFF8F4] cursor-pointer">
+            <div className="space-y-0.5">
+              <p className="font-bold text-[#3D172D] flex items-center gap-1.5">
+                <Volume2 className="w-4 h-4 text-emerald-600" />
+                <span>Read Aloud Questions (Text-to-Speech)</span>
+              </p>
+              <p className="text-[11px] text-[#756873]">Vocalizes quiz prompts using browser speech synthesis.</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  speakText('Read aloud test active. You are ready for your quiz.');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#F5EFF2] text-[10px] font-bold text-[#3D172D]"
+              >
+                Test Voice
+              </button>
+              <input
+                type="checkbox"
+                checked={accommodations.readAloud}
+                onChange={(e) => handleToggle({ readAloud: e.target.checked })}
+                className="w-4 h-4 accent-[#FF319F]"
+              />
+            </div>
+          </label>
+
+          <label className="flex items-center justify-between p-4 rounded-2xl border border-[#E8DDE4] hover:bg-[#FFF8F4] cursor-pointer">
+            <div className="space-y-0.5">
+              <p className="font-bold text-[#3D172D] flex items-center gap-1.5">
+                <Eye className="w-4 h-4 text-indigo-600" />
+                <span>Dyslexia-Friendly Typography</span>
+              </p>
+              <p className="text-[11px] text-[#756873]">Increases letter spacing and uses high-legibility fonts.</p>
+            </div>
+            <input
+              type="checkbox"
+              checked={accommodations.dyslexiaFont}
+              onChange={(e) => handleToggle({ dyslexiaFont: e.target.checked })}
+              className="w-4 h-4 accent-[#FF319F]"
+            />
+          </label>
+
+          <label className="flex items-center justify-between p-4 rounded-2xl border border-[#E8DDE4] hover:bg-[#FFF8F4] cursor-pointer">
+            <div className="space-y-0.5">
+              <p className="font-bold text-[#3D172D] flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-amber-600" />
+                <span>High Contrast &amp; Focus Mode</span>
+              </p>
+              <p className="text-[11px] text-[#756873]">Maximizes visual contrast and reduces distractions during quizzes.</p>
+            </div>
+            <input
+              type="checkbox"
+              checked={accommodations.highContrast || accommodations.focusMode}
+              onChange={(e) => handleToggle({ highContrast: e.target.checked, focusMode: e.target.checked })}
+              className="w-4 h-4 accent-[#FF319F]"
+            />
+          </label>
+        </div>
+      </div>
     </div>
   );
 };
-

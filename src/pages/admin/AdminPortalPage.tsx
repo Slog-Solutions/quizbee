@@ -1,83 +1,191 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
 import { apiRequest } from '../../utils/api';
 import { AdminLayout } from '../../components/admin/AdminLayout';
-import { UserRole } from '../../types';
+import { DEFAULT_ACTIVE_TEACHER_RIGHTS } from '../../../shared/permissions';
+import type { AttemptItem, Organization, User } from '../../types';
 import {
   ShieldCheck,
   Users,
-  CreditCard,
-  Workflow,
+  BookOpen,
+  GraduationCap,
+  CheckCircle2,
+  Clock,
+  TrendingUp,
+  UserCheck,
+  ArrowRight,
   Lock,
-  CheckCircle,
-  AlertCircle,
-  UserCog,
+  Sparkles,
 } from 'lucide-react';
 
-export const AdminPortalPage: React.FC = () => {
-  const { allUsers, updateUserRole, addToast } = useQuizbee();
+interface AdminDashboardData {
+  organization?: Organization;
+  kpis: {
+    totalUsers: number;
+    totalTeachers: number;
+    pendingTeachers: number;
+    totalLearners: number;
+    totalClasses: number;
+    totalCourses: number;
+    totalQuizzes: number;
+    publishedQuizzes: number;
+    activeSessions: number;
+    totalAssignments: number;
+    completedAssignments: number;
+    assignmentCompletionRate: number;
+    averageScorePercent: number;
+    totalAttempts: number;
+  };
+  pendingTeachers: User[];
+  teachers: Array<User & { classesCount?: number; quizzesCount?: number }>;
+  classProgress: Array<{
+    id: string;
+    name: string;
+    subject: string;
+    gradeLevel: string;
+    joinCode: string;
+    teacherName: string;
+    learnerCount: number;
+    totalAssignments: number;
+    completedAssignments: number;
+    completionRate: number;
+    averageScore: number;
+  }>;
+  courseProgress: Array<{
+    id: string;
+    title: string;
+    status: string;
+    moduleCount: number;
+    attemptCount: number;
+    completionRate: number;
+    averageScore: number;
+  }>;
+  learnerProgress: Array<{
+    id: string;
+    name: string;
+    email?: string;
+    username?: string;
+    enrolledClassCount: number;
+    assignedCount: number;
+    completedCount: number;
+    attemptCount: number;
+    averageAccuracy: number;
+  }>;
+  recentAttempts: AttemptItem[];
+}
 
-  const [activeTab, setActiveTab] = useState<'users' | 'security'>('users');
-  const [filterRole, setFilterRole] = useState<string>('all');
-  const [auditEvents, setAuditEvents] = useState<
-    Array<{ id: string; event: string; details: string; timestamp: string; status: string; ip: string }>
-  >([
-    {
-      id: 'aud_1',
-      event: 'RBAC Policy Active',
-      details: 'Zero-Trust Role-Based Access Control enforcement active across all API & Socket routes.',
-      timestamp: 'Just now',
-      status: 'success',
-      ip: '127.0.0.1',
-    },
-  ]);
+export const AdminPortalPage: React.FC = () => {
+  const { addToast } = useQuizbee();
+  const [dashboard, setDashboard] = useState<AdminDashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [campusAiLoading, setCampusAiLoading] = useState(false);
+  const [campusAi, setCampusAi] = useState<{
+    provider?: string;
+    summary: string;
+    strengths: string[];
+    priorities: string[];
+  } | null>(null);
+
+  const handleAnalyzeCampus = async () => {
+    if (!dashboard) return;
+    setCampusAiLoading(true);
+    try {
+      const { ok, data } = await apiRequest<{
+        success?: boolean;
+        error?: string;
+        analysis?: { provider?: string; summary: string; strengths: string[]; priorities: string[] };
+      }>('/api/ai/analyze-campus', {
+        method: 'POST',
+        body: JSON.stringify({
+          kpis: dashboard.kpis,
+          classProgress: dashboard.classProgress,
+          courseProgress: dashboard.courseProgress,
+        }),
+      });
+      if (!ok || !data?.analysis) {
+        addToast({
+          title: 'Campus AI Unavailable',
+          message: data?.error || 'Could not generate campus insights.',
+          type: 'error',
+        });
+        return;
+      }
+      setCampusAi(data.analysis);
+    } finally {
+      setCampusAiLoading(false);
+    }
+  };
+
+  const loadDashboard = async () => {
+    try {
+      const { ok, data } = await apiRequest<AdminDashboardData>('/api/admin/dashboard');
+      if (ok && data?.kpis) {
+        setDashboard(data);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    apiRequest<Array<{ id: string; event: string; details: string; timestamp: string; status: string; ip: string }>>(
-      '/api/audit'
-    )
-      .then(({ ok, data }) => {
-        if (ok && Array.isArray(data) && data.length > 0) {
-          setAuditEvents(data);
+    void loadDashboard();
+  }, []);
+
+  const handleApproveTeacher = async (teacher: User) => {
+    setUpdatingId(teacher.id);
+    try {
+      const { ok, data } = await apiRequest<{ success?: boolean; error?: string }>(
+        `/api/admin/users/${teacher.id}/authorization`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            approvalStatus: 'active',
+            teacherRights: DEFAULT_ACTIVE_TEACHER_RIGHTS,
+          }),
         }
-      })
-      .catch(() => {});
-  }, [activeTab]);
-
-  const filteredUsers = allUsers.filter((u) => {
-    if (filterRole === 'all') return true;
-    return u.role === filterRole;
-  });
-
-  const handleRoleChange = (userId: string, userName: string, newRole: UserRole) => {
-    updateUserRole(userId, newRole);
-    addToast({
-      type: 'success',
-      title: 'Role Updated via RBAC',
-      message: `${userName} is now assigned as [${newRole.toUpperCase()}].`,
-    });
+      );
+      if (ok && data?.success) {
+        addToast({
+          type: 'success',
+          title: 'Teacher Authorized',
+          message: `${teacher.name} can now create quizzes, courses, and assignments.`,
+        });
+        await loadDashboard();
+      } else {
+        addToast({
+          type: 'error',
+          title: 'Authorization Failed',
+          message: data?.error || 'Could not approve teacher.',
+        });
+      }
+    } finally {
+      setUpdatingId(null);
+    }
   };
+
+  const kpis = dashboard?.kpis;
 
   return (
     <AdminLayout
-      title="Enterprise Governance & RBAC"
-      subtitle="Control organization roles, SSO security policies, billing entitlements, and audit logs."
+      title="Campus Dashboard & Authorization"
+      subtitle="Monitor institution-wide learner progress, approve teachers, and assign quiz-making rights."
     >
       <div className="max-w-7xl mx-auto space-y-6">
-        {/* Banner */}
+        {/* Top Hero Banner */}
         <div className="bg-gradient-to-r from-[#3D172D] to-[#5C2344] text-white rounded-3xl p-6 sm:p-8 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-white/10 text-[#FFC48A] border border-white/10">
               <Lock className="w-3.5 h-3.5" />
-              <span>Role-Based Access Control & Identity Governance</span>
+              <span>{dashboard?.organization?.name || 'School & College Administration'}</span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-black tracking-tight">
-              Organization Administration Portal
+              Academic Overview & Teacher Rights
             </h2>
             <p className="text-xs sm:text-sm text-[#E8DDE4] max-w-2xl">
-              Manage employee role clearances, configure SAML SSO and LMS connectors, enforce
-              security policies, and inspect immutable audit logs.
+              Track class and course completion, review student quiz performance, and control which
+              teachers are authorized to create quizzes, assignments, and live sessions.
             </p>
           </div>
 
@@ -86,241 +194,303 @@ export const AdminPortalPage: React.FC = () => {
               to="/admin/members"
               className="px-4 py-2.5 rounded-xl bg-white text-[#3D172D] font-bold text-xs hover:bg-[#FFF8F4] transition-all flex items-center gap-1.5 shadow-sm"
             >
-              <Users className="w-3.5 h-3.5 text-[#FF319F]" />
-              <span>Invite & Manage Members</span>
+              <UserCheck className="w-3.5 h-3.5 text-[#FF319F]" />
+              <span>Manage Teachers & Rights</span>
             </Link>
             <Link
-              to="/admin/billing"
+              to="/admin/progress"
               className="px-4 py-2.5 rounded-xl bg-white/10 text-white font-bold text-xs hover:bg-white/20 transition-all flex items-center gap-1.5 border border-white/20"
             >
-              <CreditCard className="w-3.5 h-3.5 text-[#FFC48A]" />
-              <span>Billing & Plan</span>
-            </Link>
-            <Link
-              to="/admin/integrations"
-              className="px-4 py-2.5 rounded-xl bg-white/10 text-white font-bold text-xs hover:bg-white/20 transition-all flex items-center gap-1.5 border border-white/20"
-            >
-              <Workflow className="w-3.5 h-3.5 text-[#FFC48A]" />
-              <span>SSO & LMS</span>
+              <TrendingUp className="w-3.5 h-3.5 text-[#FFC48A]" />
+              <span>Full Progress Report</span>
             </Link>
           </div>
         </div>
 
-        {/* Metric Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* KPI Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white p-5 rounded-2xl border border-[#E8DDE4] shadow-xs space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#756873]">Provisioned Users</span>
+              <span className="text-xs font-bold text-[#756873]">Faculty / Teachers</span>
               <Users className="w-4 h-4 text-emerald-600" />
             </div>
-            <p className="text-2xl font-black text-[#3D172D]">{allUsers.length} Active</p>
-            <p className="text-[11px] text-emerald-600 font-semibold">Enterprise Tier Directory</p>
+            <p className="text-2xl font-black text-[#3D172D]">
+              {loading ? '...' : kpis?.totalTeachers ?? 0}
+            </p>
+            <p className="text-[11px] font-semibold text-amber-600">
+              {kpis?.pendingTeachers || 0} pending approval
+            </p>
           </div>
 
           <div className="bg-white p-5 rounded-2xl border border-[#E8DDE4] shadow-xs space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#756873]">RBAC Roles Enforced</span>
-              <UserCog className="w-4 h-4 text-purple-600" />
+              <span className="text-xs font-bold text-[#756873]">Enrolled Learners</span>
+              <GraduationCap className="w-4 h-4 text-sky-600" />
             </div>
-            <p className="text-2xl font-black text-[#3D172D]">4 Portals</p>
-            <p className="text-[11px] text-[#756873]">Admin, Trainer, Manager, Learner</p>
+            <p className="text-2xl font-black text-[#3D172D]">
+              {loading ? '...' : kpis?.totalLearners ?? 0}
+            </p>
+            <p className="text-[11px] text-[#756873] font-semibold">
+              Across {kpis?.totalClasses ?? 0} active classes
+            </p>
           </div>
 
           <div className="bg-white p-5 rounded-2xl border border-[#E8DDE4] shadow-xs space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#756873]">Audit Events Logged</span>
-              <ShieldCheck className="w-4 h-4 text-rose-600" />
+              <span className="text-xs font-bold text-[#756873]">Quizzes & Courses</span>
+              <BookOpen className="w-4 h-4 text-[#FF319F]" />
             </div>
-            <p className="text-2xl font-black text-[#3D172D]">{auditEvents.length}</p>
-            <p className="text-[11px] text-rose-600 font-semibold">Real-time Security Stream</p>
+            <p className="text-2xl font-black text-[#3D172D]">
+              {loading ? '...' : `${kpis?.publishedQuizzes ?? 0} / ${kpis?.totalCourses ?? 0}`}
+            </p>
+            <p className="text-[11px] text-[#756873] font-semibold">
+              Published quizzes / courses
+            </p>
           </div>
 
           <div className="bg-white p-5 rounded-2xl border border-[#E8DDE4] shadow-xs space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#756873]">SSO / SCIM Status</span>
-              <Workflow className="w-4 h-4 text-blue-600" />
+              <span className="text-xs font-bold text-[#756873]">Assignment Completion</span>
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
             </div>
-            <p className="text-2xl font-black text-[#3D172D]">Active</p>
-            <p className="text-[11px] text-blue-600 font-semibold">Okta SAML 2.0 Connected</p>
+            <p className="text-2xl font-black text-[#3D172D]">
+              {loading ? '...' : `${kpis?.assignmentCompletionRate ?? 0}%`}
+            </p>
+            <p className="text-[11px] text-emerald-700 font-semibold">
+              Avg Quiz Score: {kpis?.averageScorePercent ?? 0}%
+            </p>
           </div>
         </div>
 
-        {/* Tab Controls */}
-        <div className="flex items-center gap-2 border-b border-[#E8DDE4] pb-2">
-          <button
-            onClick={() => setActiveTab('users')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'users'
-                ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                : 'text-[#756873] hover:text-[#3D172D] hover:bg-white'
-            }`}
-          >
-            Role Assignment Matrix ({allUsers.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('security')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'security'
-                ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                : 'text-[#756873] hover:text-[#3D172D] hover:bg-white'
-            }`}
-          >
-            Security & Audit Trail ({auditEvents.length})
-          </button>
-        </div>
-
-        {activeTab === 'users' && (
-          <div className="bg-white rounded-3xl border border-[#E8DDE4] shadow-xs p-6 space-y-5">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-black text-[#3D172D]">Organization Users & RBAC Matrix</h2>
-                <p className="text-xs text-[#756873]">
-                  Promote or restrict permissions. Role changes take effect on route guards immediately.
-                </p>
+        {/* Pending Teacher Approvals */}
+        {dashboard && dashboard.pendingTeachers.length > 0 && (
+          <div className="bg-amber-50/80 border border-amber-200 rounded-3xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Clock className="w-5 h-5 text-amber-600" />
+                <div>
+                  <h3 className="text-sm font-black text-[#3D172D]">
+                    Pending Teacher Authorizations ({dashboard.pendingTeachers.length})
+                  </h3>
+                  <p className="text-xs text-[#756873]">
+                    These teachers cannot create quizzes, courses, or live sessions until approved.
+                  </p>
+                </div>
               </div>
-
-              <div className="flex items-center gap-1.5 bg-[#FFF8F4] p-1 rounded-xl border border-[#E8DDE4] text-xs">
-                {['all', 'admin', 'trainer', 'manager', 'learner'].map((r) => (
-                  <button
-                    key={r}
-                    onClick={() => setFilterRole(r)}
-                    className={`px-2.5 py-1 rounded-lg font-bold capitalize transition-all cursor-pointer ${
-                      filterRole === r
-                        ? 'bg-white text-[#3D172D] shadow-xs border border-[#E8DDE4]'
-                        : 'text-[#756873] hover:text-[#3D172D]'
-                    }`}
-                  >
-                    {r}
-                  </button>
-                ))}
-              </div>
+              <Link
+                to="/admin/members"
+                className="text-xs font-bold text-[#FF319F] hover:underline flex items-center gap-1"
+              >
+                <span>Customize Permissions</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[#E8DDE4] text-[#756873] uppercase tracking-wider text-[10px]">
-                    <th className="py-3 px-3">User & Title</th>
-                    <th className="py-3 px-3">Corporate Email</th>
-                    <th className="py-3 px-3">Department</th>
-                    <th className="py-3 px-3">Active Role</th>
-                    <th className="py-3 px-3">Isolated Portal</th>
-                    <th className="py-3 px-3 text-right">Assign Role (RBAC)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#F5EFF2]">
-                  {filteredUsers.map((user) => (
-                    <tr key={user.id} className="hover:bg-[#FFF8F4]/50 transition-colors">
-                      <td className="py-3.5 px-3">
-                        <div className="flex items-center gap-2.5">
-                          <img
-                            src={user.avatar}
-                            alt={user.name}
-                            className="w-8 h-8 rounded-full object-cover border border-[#E8DDE4]"
-                          />
-                          <div>
-                            <p className="font-bold text-[#3D172D]">{user.name}</p>
-                            <p className="text-[10px] text-[#756873]">{user.jobTitle || 'Team Member'}</p>
-                          </div>
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-3 font-mono text-[#756873]">{user.email}</td>
-
-                      <td className="py-3.5 px-3 text-[#756873]">{user.department || 'Operations'}</td>
-
-                      <td className="py-3.5 px-3">
-                        <span
-                          className={`font-black uppercase tracking-wider px-2 py-0.5 rounded-full border text-[10px] ${
-                            user.role === 'admin'
-                              ? 'bg-rose-100 text-rose-800 border-rose-300'
-                              : user.role === 'trainer'
-                              ? 'bg-purple-100 text-purple-800 border-purple-300'
-                              : user.role === 'manager'
-                              ? 'bg-amber-100 text-amber-800 border-amber-300'
-                              : 'bg-blue-100 text-blue-800 border-blue-300'
-                          }`}
-                        >
-                          {user.role}
-                        </span>
-                      </td>
-
-                      <td className="py-3.5 px-3 font-mono text-[11px] text-[#756873]">
-                        {user.role === 'admin'
-                          ? '/admin'
-                          : user.role === 'trainer'
-                          ? '/trainer'
-                          : user.role === 'manager'
-                          ? '/manager'
-                          : '/learn'}
-                      </td>
-
-                      <td className="py-3.5 px-3 text-right">
-                        <select
-                          value={user.role}
-                          onChange={(e) =>
-                            handleRoleChange(user.id, user.name, e.target.value as UserRole)
-                          }
-                          className="px-2.5 py-1 rounded-lg border border-[#E8DDE4] bg-white font-bold text-xs text-[#3D172D] focus:outline-hidden focus:border-rose-500 cursor-pointer"
-                        >
-                          <option value="admin">Admin (Governance)</option>
-                          <option value="trainer">Trainer (Authoring)</option>
-                          <option value="manager">Manager (Team Lead)</option>
-                          <option value="learner">Learner (Employee)</option>
-                        </select>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'security' && (
-          <div className="bg-white rounded-3xl border border-[#E8DDE4] shadow-xs p-6 space-y-5">
-            <div>
-              <h2 className="text-lg font-black text-[#3D172D]">Security & RBAC Access Audit Log</h2>
-              <p className="text-xs text-[#756873]">
-                Live audit trail recording logins, role elevations, assignments, and blocked unauthorized attempts.
-              </p>
-            </div>
-
-            <div className="space-y-3">
-              {auditEvents.map((evt) => (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {dashboard.pendingTeachers.map((t) => (
                 <div
-                  key={evt.id}
-                  className="p-4 rounded-2xl bg-[#FFF8F4] border border-[#E8DDE4] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  key={t.id}
+                  className="bg-white rounded-2xl border border-amber-200 p-4 flex items-center justify-between gap-3"
                 >
-                  <div className="flex items-start gap-3">
-                    <div
-                      className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border ${
-                        evt.status === 'success'
-                          ? 'bg-emerald-50 text-emerald-600 border-emerald-200'
-                          : 'bg-amber-50 text-amber-600 border-amber-200'
-                      }`}
-                    >
-                      {evt.status === 'success' ? (
-                        <CheckCircle className="w-4 h-4" />
-                      ) : (
-                        <AlertCircle className="w-4 h-4" />
-                      )}
-                    </div>
-                    <div>
-                      <p className="font-bold text-[#3D172D]">{evt.event}</p>
-                      <p className="text-xs text-[#756873]">{evt.details}</p>
-                      <p className="text-[10px] font-mono text-[#756873] pt-0.5">Origin: {evt.ip}</p>
-                    </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-black text-[#3D172D] truncate">{t.name}</p>
+                    <p className="text-xs text-[#756873] truncate">
+                      {t.email} • {t.department || 'Faculty'}
+                    </p>
                   </div>
-
-                  <span className="text-[11px] font-semibold text-[#756873] sm:text-right shrink-0">
-                    {new Date(evt.timestamp).toLocaleString()}
-                  </span>
+                  <button
+                    onClick={() => handleApproveTeacher(t)}
+                    disabled={updatingId === t.id}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    {updatingId === t.id ? 'Approving...' : 'Approve & Grant Quiz Rights'}
+                  </button>
                 </div>
               ))}
             </div>
           </div>
         )}
+
+        {/* Class & Course Progress Grid */}
+        {dashboard && (
+          <div className="bg-gradient-to-r from-[#3D172D] to-[#2B1020] rounded-3xl p-6 text-white shadow-md space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-[#FFC48A] mb-1">
+                  <Sparkles className="w-3.5 h-3.5 text-[#FF319F]" />
+                  <span>AI Campus Academic Advisor</span>
+                </div>
+                <h3 className="text-base font-extrabold">
+                  Executive Insights Across Teachers, Classes &amp; Courses
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={campusAiLoading}
+                onClick={handleAnalyzeCampus}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-extrabold text-[#3D172D] bg-[#FF319F] hover:bg-[#ff4aa8] cursor-pointer shrink-0 disabled:opacity-50"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{campusAiLoading ? 'Analyzing Campus...' : campusAi ? 'Refresh AI Insights' : 'Analyze Campus Progress'}</span>
+              </button>
+            </div>
+
+            {campusAi && (
+              <div className="pt-4 border-t border-white/15 space-y-3 text-xs">
+                <p className="text-sm text-white/95 leading-relaxed">{campusAi.summary}</p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="p-3.5 rounded-2xl bg-white/10 border border-white/15 space-y-1.5">
+                    <p className="text-[10px] font-black uppercase text-emerald-300">Campus Strengths</p>
+                    <ul className="list-disc list-inside space-y-1 text-white/85">
+                      {campusAi.strengths.map((s, i) => (
+                        <li key={i}>{s}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-white/10 border border-white/15 space-y-1.5">
+                    <p className="text-[10px] font-black uppercase text-[#FFC48A]">Recommended Priorities</p>
+                    <ul className="list-disc list-inside space-y-1 text-white/85">
+                      {campusAi.priorities.map((p, i) => (
+                        <li key={i}>{p}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Class Progress */}
+          <div className="bg-white rounded-3xl border border-[#E8DDE4] p-6 shadow-xs space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-[#3D172D]">Class Progress & Scores</h3>
+              <Link to="/admin/progress" className="text-xs font-bold text-[#FF319F] hover:underline">
+                Details →
+              </Link>
+            </div>
+
+            <div className="space-y-3">
+              {(dashboard?.classProgress || []).map((cls) => (
+                <div key={cls.id} className="p-3.5 rounded-2xl bg-[#FFF8F4] border border-[#E8DDE4] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-black text-[#3D172D] truncate">{cls.name}</p>
+                      <p className="text-[11px] text-[#756873]">
+                        {cls.teacherName} • {cls.learnerCount} learners • Code{' '}
+                        <span className="font-mono font-bold">{cls.joinCode}</span>
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-black bg-white border border-[#E8DDE4] text-[#3D172D] shrink-0">
+                      Avg {cls.averageScore}%
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] font-bold text-[#756873]">
+                    <div className="flex-1 h-2 rounded-full bg-[#E8DDE4] overflow-hidden">
+                      <div
+                        className="h-full bg-[#FF319F] rounded-full"
+                        style={{ width: `${cls.completionRate}%` }}
+                      />
+                    </div>
+                    <span>
+                      {cls.completedAssignments}/{cls.totalAssignments} done ({cls.completionRate}%)
+                    </span>
+                  </div>
+                </div>
+              ))}
+              {!loading && (dashboard?.classProgress || []).length === 0 && (
+                <p className="text-xs text-[#756873]">No classes created yet.</p>
+              )}
+            </div>
+          </div>
+
+          {/* Course Progress */}
+          <div className="bg-white rounded-3xl border border-[#E8DDE4] p-6 shadow-xs space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-[#3D172D]">Course Curriculum Progress</h3>
+              <Link to="/teacher/courses" className="text-xs font-bold text-[#FF319F] hover:underline">
+                Manage Courses →
+              </Link>
+            </div>
+
+            <div className="space-y-3">
+              {(dashboard?.courseProgress || []).map((course) => (
+                <div key={course.id} className="p-3.5 rounded-2xl bg-[#FFF8F4] border border-[#E8DDE4] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-black text-[#3D172D] truncate">{course.title}</p>
+                      <p className="text-[11px] text-[#756873]">
+                        {course.moduleCount} module(s) • {course.attemptCount} attempt(s)
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-black bg-white border border-[#E8DDE4] text-emerald-700 shrink-0">
+                      Avg {course.averageScore}%
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] font-bold text-[#756873]">
+                    <div className="flex-1 h-2 rounded-full bg-[#E8DDE4] overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-500 rounded-full"
+                        style={{ width: `${course.completionRate}%` }}
+                      />
+                    </div>
+                    <span>{course.completionRate}% completion</span>
+                  </div>
+                </div>
+              ))}
+              {!loading && (dashboard?.courseProgress || []).length === 0 && (
+                <p className="text-xs text-[#756873]">No courses published yet.</p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Learner Progress Table */}
+        <div className="bg-white rounded-3xl border border-[#E8DDE4] shadow-xs overflow-hidden">
+          <div className="p-5 border-b border-[#F5EFF2] flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-black text-[#3D172D]">Student / Learner Progress Summary</h3>
+              <p className="text-xs text-[#756873]">
+                Individual assignment completion and average quiz accuracy across the campus.
+              </p>
+            </div>
+            <Link to="/admin/progress" className="text-xs font-bold text-[#FF319F] hover:underline">
+              Filter & Export →
+            </Link>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#F5EFF2] text-[#756873] uppercase font-bold text-[10px]">
+                <tr>
+                  <th className="p-4">Learner</th>
+                  <th className="p-4">Enrolled Classes</th>
+                  <th className="p-4">Assignments Done</th>
+                  <th className="p-4">Quiz Attempts</th>
+                  <th className="p-4 text-right">Avg Accuracy</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F5EFF2]">
+                {(dashboard?.learnerProgress || []).map((l) => (
+                  <tr key={l.id} className="hover:bg-[#FFF8F4]">
+                    <td className="p-4">
+                      <p className="font-bold text-[#3D172D]">{l.name}</p>
+                      <p className="text-[11px] text-[#756873]">{l.email || l.username}</p>
+                    </td>
+                    <td className="p-4 font-semibold">{l.enrolledClassCount}</td>
+                    <td className="p-4 font-semibold">
+                      {l.completedCount} / {l.assignedCount}
+                    </td>
+                    <td className="p-4 font-semibold">{l.attemptCount}</td>
+                    <td className="p-4 text-right font-mono font-black text-emerald-700">
+                      {l.averageAccuracy}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </AdminLayout>
   );

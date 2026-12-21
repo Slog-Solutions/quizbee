@@ -23,9 +23,15 @@ interface LiveContextType {
     selectedOptionIds: string[],
     textAnswer?: string,
     response?: SubmissionResponse
-  ) => Promise<{ isCorrect?: boolean; pointsEarned?: number; needsManualGrading?: boolean } | null>;
+  ) => Promise<{
+    recorded?: boolean;
+    needsManualGrading?: boolean;
+    answeredCount?: number;
+    totalQuestions?: number;
+  } | null>;
   startSession: (joinCode: string) => Promise<void>;
   advanceSessionQuestion: (joinCode: string, totalQuestions?: number) => Promise<void>;
+  togglePauseSession: (joinCode: string, remainingSeconds?: number) => Promise<void>;
   toggleRevealAnswers: (joinCode: string) => Promise<void>;
   toggleLeaderboard: (joinCode: string) => void;
   endSession: (joinCode: string) => Promise<Report | null>;
@@ -42,9 +48,20 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const handleStateUpdate = (updatedSession: Session) => {
       if (updatedSession?.joinCode) {
+        const normalizedParticipants: Record<string, any> = {};
+        for (const [pid, p] of Object.entries(updatedSession.participants || {})) {
+          normalizedParticipants[pid] = {
+            ...p,
+            answers: p?.answers || {},
+          };
+        }
         setSessions((prev) => ({
           ...prev,
-          [updatedSession.joinCode]: updatedSession,
+          [updatedSession.joinCode]: {
+            ...updatedSession,
+            participants: normalizedParticipants,
+            resource: (updatedSession as any).resource || (prev[updatedSession.joinCode] as any)?.resource,
+          },
         }));
       }
     };
@@ -68,9 +85,30 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const fetchSessionByCode = async (code: string) => {
     const clean = code.trim().toUpperCase();
-    const { ok, data } = await apiRequest<Session & { resource?: Resource }>(`/api/sessions/${clean}`);
+    const pToken = getPlayerToken();
+    const { ok, data } = await apiRequest<Session & { resource?: Resource }>(`/api/sessions/${clean}`, {
+      ...(pToken ? { headers: { 'x-player-token': pToken } } : {}),
+    });
     if (ok && data?.joinCode) {
-      setSessions((prev) => ({ ...prev, [data.joinCode]: data }));
+      setSessions((prev) => {
+        const prevSess = prev[data.joinCode];
+        const mergedParticipants: Record<string, any> = {};
+        for (const [pid, p] of Object.entries(data.participants || {})) {
+          const prevAnswers = prevSess?.participants?.[pid]?.answers;
+          mergedParticipants[pid] = {
+            ...p,
+            answers: p.answers || prevAnswers || {},
+          };
+        }
+        return {
+          ...prev,
+          [data.joinCode]: {
+            ...data,
+            participants: mergedParticipants,
+            resource: data.resource || (prevSess as any)?.resource,
+          },
+        };
+      });
       return data;
     }
     return null;
@@ -88,13 +126,17 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!ok || !data?.joinCode) {
       throw new Error('Failed to create live session');
     }
-    setSessions((prev) => ({ ...prev, [data.joinCode]: data }));
+    const normalizedSession: Session = {
+      ...data,
+      participants: data.participants || {},
+    };
+    setSessions((prev) => ({ ...prev, [data.joinCode]: normalizedSession }));
     addToast({
       type: 'success',
       title: 'Session Created!',
       message: `Join Code: ${data.joinCode}`,
     });
-    return data;
+    return normalizedSession;
   };
 
   const joinSession = async (joinCode: string, participantName: string, avatar = '🚀') => {
@@ -183,6 +225,7 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const { ok, data } = await apiRequest<{
       success?: boolean;
       session?: Session;
+      resource?: Resource;
       report?: Report;
     }>(`/api/sessions/${cleanCode}/complete-self`, {
       method: 'POST',
@@ -190,13 +233,25 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     if (ok && data?.session) {
-      setSessions((prev) => ({
-        ...prev,
-        [cleanCode]: {
-          ...data.session!,
-          resource: (prev[cleanCode] as any)?.resource,
-        },
-      }));
+      setSessions((prev) => {
+        const prevSess = prev[cleanCode];
+        const mergedParticipants: Record<string, any> = {};
+        for (const [pid, p] of Object.entries(data.session!.participants || {})) {
+          const prevAnswers = prevSess?.participants?.[pid]?.answers;
+          mergedParticipants[pid] = {
+            ...p,
+            answers: p.answers || prevAnswers || {},
+          };
+        }
+        return {
+          ...prev,
+          [cleanCode]: {
+            ...data.session!,
+            participants: mergedParticipants,
+            resource: data.resource || (prevSess as any)?.resource,
+          },
+        };
+      });
       return data.report || null;
     }
     return null;
@@ -227,9 +282,10 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const { ok, data } = await apiRequest<{
       success: boolean;
-      isCorrect: boolean;
-      pointsEarned: number;
+      recorded?: boolean;
       needsManualGrading?: boolean;
+      answeredCount?: number;
+      totalQuestions?: number;
       session: Session;
     }>(`/api/sessions/${cleanCode}/answer`, {
       method: 'POST',
@@ -242,17 +298,16 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ...prev,
         [cleanCode]: {
           ...data.session,
+          participants: data.session.participants || {},
           resource: (prev[cleanCode] as any)?.resource,
         },
       }));
-      try {
-        getSocket().emit('join-session', {
-          sessionCode: cleanCode,
-          playerToken: pToken,
-          role: 'learner',
-        });
-      } catch {}
-      return { isCorrect: data.isCorrect, pointsEarned: data.pointsEarned };
+      return {
+        recorded: Boolean(data.recorded ?? data.success),
+        needsManualGrading: data.needsManualGrading,
+        answeredCount: data.answeredCount,
+        totalQuestions: data.totalQuestions,
+      };
     }
     return null;
   };
@@ -263,11 +318,15 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
       method: 'POST',
     });
     if (ok && data?.session) {
-      setSessions((prev) => ({ ...prev, [cleanCode]: data.session }));
+      setSessions((prev) => ({
+        ...prev,
+        [cleanCode]: {
+          ...data.session,
+          participants: data.session.participants || {},
+          resource: (data.session as any).resource || (prev[cleanCode] as any)?.resource,
+        },
+      }));
     }
-    try {
-      getSocket().emit('start-session', { sessionCode: cleanCode });
-    } catch {}
   };
 
   const advanceSessionQuestion = async (joinCode: string, totalQuestions?: number) => {
@@ -283,11 +342,15 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
       method: 'POST',
     });
     if (ok && data?.session) {
-      setSessions((prev) => ({ ...prev, [cleanCode]: data.session }));
+      setSessions((prev) => ({
+        ...prev,
+        [cleanCode]: {
+          ...data.session,
+          participants: data.session.participants || {},
+          resource: (data.session as any).resource || (prev[cleanCode] as any)?.resource,
+        },
+      }));
     }
-    try {
-      getSocket().emit('advance-question', { sessionCode: cleanCode });
-    } catch {}
   };
 
   const toggleRevealAnswers = async (joinCode: string) => {
@@ -296,11 +359,35 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
       method: 'POST',
     });
     if (ok && data?.session) {
-      setSessions((prev) => ({ ...prev, [cleanCode]: data.session }));
+      setSessions((prev) => ({
+        ...prev,
+        [cleanCode]: {
+          ...data.session,
+          participants: data.session.participants || {},
+          resource: (data.session as any).resource || (prev[cleanCode] as any)?.resource,
+        },
+      }));
     }
-    try {
-      getSocket().emit('reveal-answers', { sessionCode: cleanCode });
-    } catch {}
+  };
+
+  const togglePauseSession = async (joinCode: string, remainingSeconds?: number) => {
+    const cleanCode = joinCode.trim().toUpperCase();
+    const { ok, data } = await apiRequest<{ session: Session }>(`/api/sessions/${cleanCode}/pause`, {
+      method: 'POST',
+      body: JSON.stringify(
+        typeof remainingSeconds === 'number' ? { remainingSeconds } : {}
+      ),
+    });
+    if (ok && data?.session) {
+      setSessions((prev) => ({
+        ...prev,
+        [cleanCode]: {
+          ...data.session,
+          participants: data.session.participants || {},
+          resource: (data.session as any).resource || (prev[cleanCode] as any)?.resource,
+        },
+      }));
+    }
   };
 
   const toggleLeaderboard = (joinCode: string) => {
@@ -320,11 +407,15 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const { ok, data } = await apiRequest<{ session: Session; report: Report }>(`/api/sessions/${cleanCode}/end`, {
       method: 'POST',
     });
-    try {
-      getSocket().emit('end-session', { sessionCode: cleanCode });
-    } catch {}
     if (ok && data?.session) {
-      setSessions((prev) => ({ ...prev, [cleanCode]: data.session }));
+      setSessions((prev) => ({
+        ...prev,
+        [cleanCode]: {
+          ...data.session,
+          participants: data.session.participants || {},
+          resource: (data.session as any).resource || (prev[cleanCode] as any)?.resource,
+        },
+      }));
       addToast({
         type: 'success',
         title: 'Session Completed!',
@@ -348,6 +439,7 @@ export const LiveProvider: React.FC<{ children: React.ReactNode }> = ({ children
         submitAnswer,
         startSession,
         advanceSessionQuestion,
+        togglePauseSession,
         toggleRevealAnswers,
         toggleLeaderboard,
         endSession,

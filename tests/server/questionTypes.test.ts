@@ -364,7 +364,7 @@ describe('Phase 3: Question-Type Registry, Grading, Answer-Key Stripping, Accomm
 
   it('applies reducedOptions and extraTimeMultiplier accommodations on the server without dropping right choices', async () => {
     const { token: teacherToken } = await loginAgent(app, 'teacher@quizbee.com', 'Teacher@123');
-    const { token: studentToken, res: stuLogin } = await loginAgent(app, 'student@quizbee.com', 'Student@123');
+    const { token: studentToken, res: stuLogin } = await loginAgent(app, 'learner@quizbee.com', 'Learner@123');
 
     await AccommodationProfile.findOneAndUpdate(
       { userId: stuLogin.body.user.id },
@@ -379,7 +379,7 @@ describe('Phase 3: Question-Type Registry, Grading, Answer-Key Stripping, Accomm
         title: 'Accommodation Check Quiz',
         type: 'quiz',
         status: 'published',
-        visibility: 'school',
+        visibility: 'org',
         questions: [
           {
             id: 'q_acc_1',
@@ -418,13 +418,34 @@ describe('Phase 3: Question-Type Registry, Grading, Answer-Key Stripping, Accomm
       .set('x-player-token', selfPlay.body.playerToken)
       .send({ questionId: 'q_acc_1', selectedOptionIds: ['a'], timeSpentSeconds: 30 });
     expect(ans.status).toBe(200);
-    expect(ans.body.isCorrect).toBe(true);
-    expect(ans.body.pointsEarned).toBeGreaterThan(100);
+    expect(ans.body.recorded).toBe(true);
+    expect(ans.body.isCorrect).toBeUndefined();
+
+    const completed = await request(app)
+      .post(`/api/sessions/${selfPlay.body.session.joinCode}/complete-self`)
+      .set('x-player-token', selfPlay.body.playerToken)
+      .send({});
+    expect(completed.status).toBe(200);
+    const p = completed.body.session.participants[selfPlay.body.participantId];
+    expect(p.answers.q_acc_1.isCorrect).toBe(true);
+    expect(p.score).toBeGreaterThan(100);
   });
 
   it('persists a 20+ question-type quiz, migrates legacy options[].isCorrect to answerKey in MongoDB, and supports Collections & Uploads', async () => {
     const { token: teacherToken } = await loginAgent(app, 'teacher@quizbee.com', 'Teacher@123');
     const { token: outsiderToken } = await loginAgent(app, 'teacher2@quizbee.com', 'Teacher@123');
+    await User.create({
+      id: 'usr_ext_teacher',
+      name: 'External Teacher',
+      email: 'ext@othercampus.edu',
+      password: 'Password@123',
+      role: 'teacher',
+      approvalStatus: 'active',
+      orgId: 'org_external',
+      organizationId: 'org_external',
+      organizationName: 'Other Campus',
+    });
+    const { token: extTenantToken } = await loginAgent(app, 'ext@othercampus.edu', 'Password@123');
 
     const allQuestions = QUESTION_TYPES.map((t, idx) => {
       const q = getDefaultQuestionPayload(t, `q_all_${idx}`);
@@ -490,7 +511,7 @@ describe('Phase 3: Question-Type Registry, Grading, Answer-Key Stripping, Accomm
     expect(outsiderRead.status).toBe(403);
 
     // Media upload endpoint: valid image bytes -> derives extension from verified MIME, requires auth on GET
-    const { token: studentToken, res: stuLogin } = await loginAgent(app, 'student@quizbee.com', 'Student@123');
+    const { token: studentToken, res: stuLogin } = await loginAgent(app, 'learner@quizbee.com', 'Learner@123');
 
     const uploadRes = await request(app)
       .post('/api/uploads')
@@ -514,10 +535,10 @@ describe('Phase 3: Question-Type Registry, Grading, Answer-Key Stripping, Accomm
     expect(authFetch.headers['content-type']).toMatch(/^image\/png/);
     expect(authFetch.headers['x-content-type-options']).toBe('nosniff');
 
-    // Cross-tenant teacher is blocked from reading another school's upload (403)
+    // Cross-tenant teacher is blocked from reading another institution's upload (403)
     const crossTenantFetch = await request(app)
       .get(uploadRes.body.url)
-      .set('Authorization', `Bearer ${outsiderToken}`);
+      .set('Authorization', `Bearer ${extTenantToken}`);
     expect(crossTenantFetch.status).toBe(403);
 
     // Stored XSS test: .html or <script> payload spoofed as image/png is rejected (400)
@@ -558,7 +579,7 @@ describe('Phase 3: Question-Type Registry, Grading, Answer-Key Stripping, Accomm
       name: 'Other Stu',
       email: 'other.stu@ext.edu',
       password: 'Password@123',
-      role: 'student',
+      role: 'learner',
     });
     expect(
       (

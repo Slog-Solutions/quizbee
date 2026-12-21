@@ -1,15 +1,19 @@
 import express from 'express';
 import crypto from 'crypto';
-import bcrypt from 'bcryptjs';
 import { userRepo } from '../repositories/userRepo.js';
 import { refreshTokenRepo } from '../repositories/refreshTokenRepo.js';
 import { auditRepo } from '../repositories/auditRepo.js';
 import { createScopedInvite } from '../services/inviteService.js';
 import { organizationRepo } from '../repositories/organizationRepo.js';
 import { authenticateToken, generateToken } from '../middleware/auth.js';
-import { requirePermission, scopeFilter, canAccess } from '../auth/rbac.js';
+import { requirePermission, scopeFilter, canAccess, getUserPermissions, DEFAULT_ORG_ID } from '../auth/rbac.js';
+import { ensureOrgSubscription } from '../services/planService.js';
 import { ROLE_PORTAL, ALL_ROLES } from '../../shared/roles.ts';
-import { ROLE_PERMISSIONS } from '../../shared/permissions.ts';
+import { createInitialSubscription } from '../../shared/plans.ts';
+import {
+  DEFAULT_ACTIVE_TEACHER_RIGHTS,
+  DEFAULT_PENDING_TEACHER_RIGHTS,
+} from '../../shared/permissions.ts';
 
 const router = express.Router();
 
@@ -51,20 +55,29 @@ const issueRefreshSession = async (res, userId, familyId = null) => {
   return { rawToken, tokenHash, familyId: newFamilyId };
 };
 
-const sanitizeUser = (u) => ({
+export const sanitizeUser = (u) => ({
   id: u.id,
   name: u.name,
   email: u.email,
   username: u.username,
   role: u.role,
+  approvalStatus: u.approvalStatus || 'active',
+  teacherRights:
+    u.role === 'teacher'
+      ? {
+          ...(u.approvalStatus === 'pending'
+            ? DEFAULT_PENDING_TEACHER_RIGHTS
+            : DEFAULT_ACTIVE_TEACHER_RIGHTS),
+          ...(u.teacherRights?.toObject ? u.teacherRights.toObject() : u.teacherRights || {}),
+        }
+      : undefined,
   avatar: u.avatar,
-  orgId: u.orgId || u.organizationId || 'org_acme',
-  organizationId: u.organizationId || u.orgId || 'org_acme',
-  organizationName: u.organizationName,
-  schoolIds: u.schoolIds || [],
-  districtId: u.districtId || null,
+  orgId: u.orgId || u.organizationId || DEFAULT_ORG_ID,
+  organizationId: u.organizationId || u.orgId || DEFAULT_ORG_ID,
+  organizationName: u.organizationName || 'Oakridge College & High School',
   gradeLevel: u.gradeLevel,
   isMinor: Boolean(u.isMinor),
+  hasUsedFreePlan: Boolean(u.hasUsedFreePlan),
   authProvider: u.authProvider || 'local',
   department: u.department,
   jobTitle: u.jobTitle,
@@ -94,6 +107,13 @@ router.post('/login', async (req, res) => {
     });
   }
 
+  if (user.status === 'Suspended' || user.approvalStatus === 'suspended') {
+    return res.status(403).json({
+      error: 'Account Suspended',
+      message: 'Your campus account has been suspended. Contact your administrator.',
+    });
+  }
+
   const isPasswordValid = await user.comparePassword(providedPassword);
   if (!isPasswordValid) {
     await auditRepo.record({
@@ -114,10 +134,12 @@ router.post('/login', async (req, res) => {
   await issueRefreshSession(res, user.id);
 
   const safeUser = sanitizeUser(user);
+  const subscription = await ensureOrgSubscription(safeUser.orgId);
+  const permissions = getUserPermissions(user, subscription);
   await auditRepo.record({
     event: 'User Sign-In',
-    details: `${safeUser.name} (${safeUser.email}) authenticated as [${safeUser.role}]`,
-    actor: safeUser.email,
+    details: `${safeUser.name} (${safeUser.email || safeUser.username}) authenticated as [${safeUser.role}]`,
+    actor: safeUser.email || safeUser.username || safeUser.id,
     actorRole: safeUser.role,
     status: 'success',
     ip: req.ip || 'unknown',
@@ -127,14 +149,14 @@ router.post('/login', async (req, res) => {
     success: true,
     token,
     user: safeUser,
-    permissions: ROLE_PERMISSIONS[safeUser.role] || [],
+    permissions,
+    subscription,
     rolePortal: ROLE_PORTAL[safeUser.role] || '/learn',
   });
 });
 
 /**
  * POST /api/auth/refresh
- * Rotates refresh token; revokes whole family if a revoked token is reused.
  */
 router.post('/refresh', async (req, res) => {
   const rawToken = req.cookies?.[REFRESH_COOKIE_NAME];
@@ -150,7 +172,6 @@ router.post('/refresh', async (req, res) => {
     return res.status(401).json({ error: 'Invalid refresh token' });
   }
 
-  // Reuse detection!
   if (stored.revokedAt) {
     await refreshTokenRepo.revokeFamily(stored.familyId);
     await auditRepo.record({
@@ -174,12 +195,11 @@ router.post('/refresh', async (req, res) => {
   }
 
   const user = await userRepo.findByIdSafe(stored.userId);
-  if (!user) {
+  if (!user || user.status === 'Suspended' || user.approvalStatus === 'suspended') {
     clearRefreshCookie(res);
-    return res.status(401).json({ error: 'User no longer exists' });
+    return res.status(401).json({ error: 'User unavailable or suspended' });
   }
 
-  // Rotate token in same family
   const newRaw = crypto.randomBytes(40).toString('hex');
   const newHash = hashToken(newRaw);
   await refreshTokenRepo.markRotated(tokenHash, newHash);
@@ -192,11 +212,13 @@ router.post('/refresh', async (req, res) => {
   setRefreshCookie(res, newRaw);
 
   const accessToken = generateToken(user);
+  const subscription = await ensureOrgSubscription(user.orgId || user.organizationId || DEFAULT_ORG_ID);
   return res.json({
     success: true,
     token: accessToken,
     user: sanitizeUser(user),
-    permissions: ROLE_PERMISSIONS[user.role] || [],
+    permissions: getUserPermissions(user, subscription),
+    subscription,
     rolePortal: ROLE_PORTAL[user.role] || '/learn',
   });
 });
@@ -224,14 +246,15 @@ router.get('/me', authenticateToken, async (req, res) => {
   return res.json({
     authenticated: true,
     user: safeUser,
-    permissions: req.permissions || ROLE_PERMISSIONS[safeUser.role] || [],
+    permissions: req.permissions || getUserPermissions(req.user, req.subscription),
+    subscription: req.subscription || null,
     scope: req.scope || null,
     rolePortal: ROLE_PORTAL[safeUser.role] || '/learn',
   });
 });
 
 /**
- * GET /api/auth/users (Permission: org.users.read + tenant scope filter)
+ * GET /api/auth/users (Permission: org.users.read + institution scope filter)
  */
 router.get('/users', authenticateToken, requirePermission('org.users.read'), async (req, res) => {
   const filter = scopeFilter(req.scope, 'user');
@@ -240,7 +263,7 @@ router.get('/users', authenticateToken, requirePermission('org.users.read'), asy
 });
 
 /**
- * POST /api/auth/invite (Permission: org.users.invite — creates secure time-limited Invite token)
+ * POST /api/auth/invite (Permission: org.users.invite)
  */
 router.post('/invite', authenticateToken, requirePermission('org.users.invite'), async (req, res) => {
   try {
@@ -260,7 +283,7 @@ router.post('/invite', authenticateToken, requirePermission('org.users.invite'),
 });
 
 /**
- * PATCH /api/auth/users/:id/role (Permission: org.users.role + tenant scope check)
+ * PATCH /api/auth/users/:id/role (Permission: org.users.role)
  */
 router.patch('/users/:id/role', authenticateToken, requirePermission('org.users.role'), async (req, res) => {
   const { newRole } = req.body;
@@ -271,19 +294,33 @@ router.patch('/users/:id/role', authenticateToken, requirePermission('org.users.
     });
   }
 
-  if (req.user.role === 'school_admin' && ['admin', 'district_admin'].includes(newRole)) {
-    return res.status(403).json({ error: 'Forbidden: Insufficient privilege to assign admin/district role' });
-  }
-
   const existing = await userRepo.findByIdSafe(req.params.id);
   if (!existing) {
     return res.status(404).json({ error: 'User not found' });
   }
   if (!canAccess(req.scope, existing, 'user')) {
-    return res.status(403).json({ error: 'Forbidden: User belongs to another tenant or school' });
+    return res.status(403).json({ error: 'Forbidden: User belongs to another institution' });
+  }
+  if (existing.id === req.user.id && newRole !== existing.role) {
+    return res.status(400).json({
+      error: 'Cannot change your own administrator role',
+    });
   }
 
-  const updated = await userRepo.updateRole(req.params.id, newRole);
+  const roleSyncUpdates = { role: newRole };
+  if (newRole === 'teacher') {
+    roleSyncUpdates.approvalStatus = existing.approvalStatus === 'suspended' ? 'suspended' : 'active';
+    roleSyncUpdates.status = roleSyncUpdates.approvalStatus === 'suspended' ? 'Suspended' : 'Active';
+    roleSyncUpdates.teacherRights =
+      existing.teacherRights && typeof existing.teacherRights === 'object'
+        ? { ...DEFAULT_ACTIVE_TEACHER_RIGHTS, ...existing.teacherRights }
+        : { ...DEFAULT_ACTIVE_TEACHER_RIGHTS };
+  } else if (newRole === 'admin') {
+    roleSyncUpdates.approvalStatus = 'active';
+    roleSyncUpdates.status = 'Active';
+  }
+
+  const updated = await userRepo.updateById(req.params.id, roleSyncUpdates);
   await auditRepo.record({
     event: 'Role Elevation / Update',
     details: `${req.user.email} changed ${existing.email || existing.username} role from [${existing.role}] to [${newRole}]`,
@@ -302,8 +339,8 @@ router.patch('/users/:id/role', authenticateToken, requirePermission('org.users.
 
 /**
  * POST /api/auth/register
- * Self-serve signup: allows 'learner', 'teacher' (free), or 'student' ONLY.
- * Privileged roles ('admin', 'school_admin', 'district_admin', 'manager', 'trainer') cannot be self-assigned.
+ * Self-serve signup: allows 'learner' (immediately active) or 'teacher' (starts 'pending' without quiz-creation rights until Admin approves).
+ * 'admin' cannot be self-assigned.
  */
 router.post('/register', async (req, res) => {
   const {
@@ -312,26 +349,23 @@ router.post('/register', async (req, res) => {
     username,
     password,
     role = 'learner',
-    organizationName,
     department,
-    schoolId,
-    schoolName,
     gradeLevel,
     isMinor = false,
   } = req.body;
 
   const requestedRole = String(role || 'learner').trim();
-  if (!['learner', 'teacher', 'student'].includes(requestedRole)) {
+  if (!['learner', 'teacher'].includes(requestedRole)) {
     return res.status(403).json({
-      error: 'Forbidden: Institutional or privileged roles require an invitation or admin approval',
+      error: 'Forbidden: Admin accounts require an administrator invitation',
     });
   }
 
-  const minPwLen = requestedRole === 'student' && isMinor ? 6 : 8;
+  const minPwLen = requestedRole === 'learner' && isMinor ? 6 : 8;
   if (!password || String(password).length < minPwLen) {
     return res.status(400).json({ error: `Password (min ${minPwLen} characters) is required` });
   }
-  if (!email && !(requestedRole === 'student' && username)) {
+  if (!email && !(requestedRole === 'learner' && username)) {
     return res.status(400).json({ error: 'Valid email is required' });
   }
 
@@ -351,66 +385,42 @@ router.post('/register', async (req, res) => {
     }
   }
 
-  let resolvedOrgId = 'org_acme';
-  let resolvedOrgName = organizationName || 'Acme Technologies Inc.';
-  let resolvedSchoolIds = [];
-  let resolvedDistrictId = undefined;
+  const newUserId = 'usr_' + crypto.randomBytes(4).toString('hex');
+  const displayName = String(name || normalizedUsername || 'Quizbee User').slice(0, 80);
 
-  if (requestedRole === 'teacher') {
-    // Self-serve teacher registration always starts in an isolated free school workspace
-    // rather than attaching to an existing managed school without verification/invite.
-    resolvedOrgId = `org_sch_ind_${crypto.randomBytes(4).toString('hex')}`;
-    resolvedOrgName = String(schoolName || organizationName || 'Independent Educator')
-      .trim()
-      .slice(0, 120);
-    await organizationRepo.create({
-      id: resolvedOrgId,
-      name: resolvedOrgName,
-      type: 'school',
-      plan: 'free',
-    });
-    resolvedSchoolIds = [resolvedOrgId];
-  } else if (requestedRole === 'student') {
-    // Self-serve student signups stay isolated until joining a class by code or admin invite.
-    resolvedOrgId = `org_stu_ind_${crypto.randomBytes(4).toString('hex')}`;
-    resolvedOrgName = 'Personal Learning Space';
-    resolvedSchoolIds = [];
-    resolvedDistrictId = undefined;
-  }
+  const campusOrg = await organizationRepo.findById(DEFAULT_ORG_ID);
+  const resolvedOrgName = campusOrg?.name || 'Oakridge College & High School';
+  const subscription = campusOrg?.subscription || createInitialSubscription('pro');
+
+  // New teachers start pending until they activate the Free Starter Pack, buy a plan via Razorpay, or are approved by Admin
+  const isTeacher = requestedRole === 'teacher';
+  const approvalStatus = isTeacher ? 'pending' : 'active';
+  const teacherRights = isTeacher ? { ...DEFAULT_PENDING_TEACHER_RIGHTS } : undefined;
 
   const newUser = await userRepo.create({
-    id: 'usr_' + crypto.randomBytes(4).toString('hex'),
-    name: String(name || normalizedUsername || 'Quizbee User').slice(0, 80),
+    id: newUserId,
+    name: displayName,
     email: normalizedEmail,
     username: normalizedUsername,
     password: String(password),
     role: requestedRole,
-    orgId: resolvedOrgId,
-    organizationId: resolvedOrgId,
+    approvalStatus,
+    teacherRights,
+    hasUsedFreePlan: false,
+    orgId: DEFAULT_ORG_ID,
+    organizationId: DEFAULT_ORG_ID,
     organizationName: resolvedOrgName,
-    schoolIds: resolvedSchoolIds,
-    districtId: resolvedDistrictId,
     gradeLevel,
     isMinor: Boolean(isMinor),
-    department:
-      requestedRole === 'teacher'
-        ? 'Faculty'
-        : requestedRole === 'student'
-        ? 'Student'
-        : department || 'Engineering',
-    jobTitle:
-      requestedRole === 'teacher'
-        ? 'Educator'
-        : requestedRole === 'student'
-        ? 'Student'
-        : 'Team Member',
-    status: 'Active',
+    department: isTeacher ? department || 'Faculty' : 'General Studies',
+    jobTitle: isTeacher ? 'Faculty (Select Plan)' : 'Student',
+    status: approvalStatus === 'pending' ? 'Pending Approval' : 'Active',
     avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
   });
 
   await auditRepo.record({
     event: 'User Registered',
-    details: `New [${requestedRole}] account created: ${newUser.email || newUser.username}`,
+    details: `New [${requestedRole}] account created (${approvalStatus}): ${newUser.email || newUser.username}`,
     actor: newUser.email || newUser.username,
     actorRole: requestedRole,
     status: 'success',
@@ -424,7 +434,8 @@ router.post('/register', async (req, res) => {
     success: true,
     token,
     user: sanitizeUser(newUser),
-    permissions: ROLE_PERMISSIONS[newUser.role] || [],
+    permissions: getUserPermissions(newUser, subscription),
+    subscription,
     rolePortal: ROLE_PORTAL[newUser.role] || '/learn',
   });
 });

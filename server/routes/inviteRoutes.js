@@ -6,24 +6,25 @@ import { userRepo } from '../repositories/userRepo.js';
 import { refreshTokenRepo } from '../repositories/refreshTokenRepo.js';
 import { auditRepo } from '../repositories/auditRepo.js';
 import { authenticateToken, generateToken } from '../middleware/auth.js';
-import { requirePermission, scopeFilter, canAccess } from '../auth/rbac.js';
+import { requirePermission, scopeFilter, canAccess, getUserPermissions, DEFAULT_ORG_ID } from '../auth/rbac.js';
 import { createScopedInvite, hashInviteToken } from '../services/inviteService.js';
+import { sanitizeUser } from './authRoutes.js';
 import { ROLE_PORTAL } from '../../shared/roles.ts';
-import { ROLE_PERMISSIONS } from '../../shared/permissions.ts';
+import { DEFAULT_ACTIVE_TEACHER_RIGHTS } from '../../shared/permissions.ts';
 
 const router = express.Router();
 
 const REFRESH_COOKIE_NAME = 'qb_refresh';
 const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-// GET /api/invites (Admin / School Admin / District Admin scoped list)
+// GET /api/invites
 router.get('/', authenticateToken, requirePermission('org.users.invite'), async (req, res) => {
   const filter = scopeFilter(req.scope, 'invite');
   const invites = await inviteRepo.findAll(filter);
   return res.json(invites);
 });
 
-// POST /api/invites (Create cryptographically signed invite token — never creates Welcome@123 passwords)
+// POST /api/invites
 router.post('/', authenticateToken, requirePermission('org.users.invite'), async (req, res) => {
   try {
     const result = await createScopedInvite({
@@ -41,7 +42,7 @@ router.post('/', authenticateToken, requirePermission('org.users.invite'), async
   }
 });
 
-// GET /api/invites/:token (Public validation on InviteAcceptPage — returns safe metadata)
+// GET /api/invites/:token
 router.get('/:token', async (req, res) => {
   const invite = await inviteRepo.findByTokenHash(hashInviteToken(req.params.token));
   if (!invite) {
@@ -65,7 +66,7 @@ router.get('/:token', async (req, res) => {
   });
 });
 
-// POST /api/invites/:token/accept (Validates token atomically, lets user set personal password)
+// POST /api/invites/:token/accept
 router.post('/:token/accept', async (req, res) => {
   const { name, password } = req.body;
   if (!password || String(password).length < 8) {
@@ -96,13 +97,16 @@ router.post('/:token/accept', async (req, res) => {
       email: invite.email,
       password: String(password),
       role: invite.role,
-      orgId: invite.orgId,
-      organizationId: invite.orgId,
-      organizationName: invite.organizationName,
-      schoolIds: invite.schoolId ? [invite.schoolId] : [],
-      districtId: invite.districtId || undefined,
-      department: invite.department || 'General',
-      jobTitle: invite.jobTitle || 'Member',
+      approvalStatus: 'active',
+      teacherRights:
+        invite.role === 'teacher'
+          ? { ...DEFAULT_ACTIVE_TEACHER_RIGHTS, ...(invite.teacherRights || {}) }
+          : undefined,
+      orgId: invite.orgId || DEFAULT_ORG_ID,
+      organizationId: invite.orgId || DEFAULT_ORG_ID,
+      organizationName: invite.organizationName || 'Oakridge College & High School',
+      department: invite.department || 'General Studies',
+      jobTitle: invite.jobTitle || (invite.role === 'teacher' ? 'Faculty' : 'Student'),
       status: 'Active',
     });
   } catch (err) {
@@ -141,8 +145,8 @@ router.post('/:token/accept', async (req, res) => {
   return res.status(201).json({
     success: true,
     token,
-    user: createdUser,
-    permissions: ROLE_PERMISSIONS[createdUser.role] || [],
+    user: sanitizeUser(createdUser),
+    permissions: getUserPermissions(createdUser),
     rolePortal: ROLE_PORTAL[createdUser.role] || '/learn',
   });
 });

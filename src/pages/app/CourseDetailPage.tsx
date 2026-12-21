@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuizbee } from '../../context/QuizbeeContext';
+import { usePermission } from '../../hooks/usePermission';
+import { useQueryClient } from '../../hooks/queries/useQuizbeeQueries';
+import { apiRequest } from '../../utils/api';
 import { AppHeader } from '../../components/app/AppHeader';
 import { Sidebar } from '../../components/app/Sidebar';
-import { CourseModule } from '../../types';
+import { CourseModule, type OrgSubscription, type Resource } from '../../types';
 import {
   ArrowLeft,
   Plus,
@@ -19,12 +22,27 @@ import {
 
 export const CourseDetailPage: React.FC = () => {
   const { courseId } = useParams<{ courseId: string }>();
-  const { getCourse, updateCourse, resources, addToast } = useQuizbee();
+  const {
+    getCourse,
+    updateCourse,
+    resources,
+    addToast,
+    isPlanExhausted,
+    refreshAuthSession,
+    updateSubscriptionState,
+  } = useQuizbee();
+  const canUseAi = usePermission('ai.generate');
+  const canCreate = usePermission('content.create');
+  const canManageCourses = usePermission('course.manage');
+  const queryClient = useQueryClient();
   const course = getCourse(courseId || '');
 
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [selectedResourceId, setSelectedResourceId] = useState<string>(resources[0]?.id || '');
   const [minScore, setMinScore] = useState<number>(80);
+  const [aiModTopic, setAiModTopic] = useState('');
+  const [aiModType, setAiModType] = useState<'quiz' | 'lesson' | 'flashcards'>('quiz');
+  const [aiModLoading, setAiModLoading] = useState(false);
 
   if (!course) {
     return (
@@ -32,7 +50,7 @@ export const CourseDetailPage: React.FC = () => {
         <div className="bg-white p-8 rounded-3xl border border-[#E8DDE4] max-w-md">
           <HelpCircle className="w-12 h-12 text-[#FF319F] mx-auto mb-3" />
           <h2 className="text-xl font-bold text-[#3D172D] mb-2">Pathway Not Found</h2>
-          <Link to="/trainer/courses" className="px-6 py-2 rounded-full text-xs font-bold bg-[#FF319F] text-[#3D172D]">
+          <Link to="/teacher/courses" className="px-6 py-2 rounded-full text-xs font-bold bg-[#FF319F] text-[#3D172D]">
             Back to Pathways
           </Link>
         </div>
@@ -102,7 +120,7 @@ export const CourseDetailPage: React.FC = () => {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <Link
-                  to="/trainer/courses"
+                  to="/teacher/courses"
                   className="p-2 rounded-xl text-[#756873] hover:text-[#3D172D] hover:bg-[#F5EFF2] transition-colors"
                 >
                   <ArrowLeft className="w-5 h-5" />
@@ -222,6 +240,102 @@ export const CourseDetailPage: React.FC = () => {
                   <span>Insert into Syllabus</span>
                 </button>
               </div>
+
+              {canUseAi && canCreate && canManageCourses && !isPlanExhausted && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!aiModTopic.trim()) return;
+                    setAiModLoading(true);
+                    try {
+                      const { ok, status, data } = await apiRequest<{
+                        success?: boolean;
+                        error?: string;
+                        savedResource?: Resource;
+                        subscription?: OrgSubscription;
+                      }>('/api/ai/generate', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          topic: aiModTopic.trim(),
+                          activityType: aiModType,
+                          questionCount: 5,
+                          autoSave: true,
+                          status: 'published',
+                        }),
+                      });
+                      if (data?.subscription) updateSubscriptionState(data.subscription);
+                      else void refreshAuthSession();
+
+                      if (!ok || !data?.savedResource) {
+                        addToast({
+                          type: 'error',
+                          title: status === 402 ? 'Plan Limit Consumed' : 'AI Module Failed',
+                          message: data?.error || 'Could not build new module.',
+                        });
+                        return;
+                      }
+
+                      const res = data.savedResource;
+                      const nextModule: CourseModule = {
+                        id: 'mod_' + Math.random().toString(36).substring(2, 9),
+                        title: `Module ${course.modules.length + 1}: ${res.title}`,
+                        resourceId: res.id,
+                        resourceType: res.type,
+                        order: course.modules.length + 1,
+                        minScoreToUnlock: minScore,
+                        estimatedMinutes: res.estimatedMinutes || 10,
+                      };
+                      await updateCourse(course.id, {
+                        modules: [...course.modules, nextModule],
+                      });
+                      await queryClient.invalidateQueries({ queryKey: ['resources'] });
+                      setAiModTopic('');
+                      addToast({
+                        type: 'success',
+                        title: 'AI Module Appended',
+                        message: `Generated "${res.title}" and inserted into syllabus.`,
+                      });
+                    } finally {
+                      setAiModLoading(false);
+                    }
+                  }}
+                  className="pt-6 border-t border-[#F5EFF2] space-y-3"
+                >
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#3D172D] flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-[#FF319F]" />
+                    <span>AI Generate &amp; Append New Module</span>
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div className="sm:col-span-2">
+                      <input
+                        type="text"
+                        value={aiModTopic}
+                        onChange={(e) => setAiModTopic(e.target.value)}
+                        required
+                        placeholder="New module topic (e.g. Meiosis & Genetic Variation)"
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-[#E8DDE4] bg-white"
+                      />
+                    </div>
+                    <select
+                      value={aiModType}
+                      onChange={(e) => setAiModType(e.target.value as typeof aiModType)}
+                      className="px-3 py-2 text-xs font-semibold rounded-xl border border-[#E8DDE4] bg-white"
+                    >
+                      <option value="quiz">Module Quiz</option>
+                      <option value="lesson">Guided Lesson</option>
+                      <option value="flashcards">Flashcards Deck</option>
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={aiModLoading}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold text-white bg-[#3D172D] hover:bg-[#561D3E] cursor-pointer disabled:opacity-50"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#FF319F]" />
+                      <span>{aiModLoading ? 'Building...' : 'AI Add Module'}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           </div>
         </div>

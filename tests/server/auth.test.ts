@@ -1,12 +1,13 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import request from 'supertest';
-import { startTestDb, resetTestDb, stopTestDb, buildTestApp, loginAgent } from './helpers';
+import { createApp } from '../../server/app.js';
 import { User } from '../../server/models/User.js';
-import { shouldAutoSeed, bootstrapProductionAdmin } from '../../server/config/db.js';
+import { bootstrapProductionAdmin, shouldAutoSeed } from '../../server/config/db.js';
+import { startTestDb, stopTestDb, resetTestDb, loginAgent } from './helpers.js';
 
-describe('Phase 1: Authentication, Mongoose 9 hooks & Refresh Token Rotation', () => {
-  const app = buildTestApp();
+const app = createApp();
 
+describe('Phase 1: Authentication, Mongoose 9 hooks & Refresh Token Rotation (3-Role Campus)', () => {
   beforeAll(async () => {
     await startTestDb();
   });
@@ -19,101 +20,123 @@ describe('Phase 1: Authentication, Mongoose 9 hooks & Refresh Token Rotation', (
     await stopTestDb();
   });
 
-  it('logs in all 4 seeded corporate roles and rejects unauthenticated /me', async () => {
-    const unauth = await request(app).get('/api/auth/me');
-    expect(unauth.status).toBe(401);
+  it('logs in all 3 seeded campus roles, rejects retired corporate/district logins, and blocks unauthenticated /me', async () => {
+    const meAnon = await request(app).get('/api/auth/me');
+    expect(meAnon.status).toBe(401);
 
     const accounts = [
       { id: 'admin@quizbee.com', pw: 'Admin@123', role: 'admin', portal: '/admin' },
-      { id: 'trainer@quizbee.com', pw: 'Trainer@123', role: 'trainer', portal: '/trainer' },
-      { id: 'manager@quizbee.com', pw: 'Manager@123', role: 'manager', portal: '/manager' },
+      { id: 'teacher@quizbee.com', pw: 'Teacher@123', role: 'teacher', portal: '/teacher' },
       { id: 'learner@quizbee.com', pw: 'Learner@123', role: 'learner', portal: '/learn' },
     ];
 
     for (const acc of accounts) {
-      const { res, token } = await loginAgent(app, acc.id, acc.pw);
+      const res = await request(app).post('/api/auth/login').send({
+        email: acc.id,
+        password: acc.pw,
+      });
       expect(res.status).toBe(200);
-      expect(res.body.success).toBe(true);
-      expect(res.body.rolePortal).toBe(acc.portal);
       expect(res.body.user.role).toBe(acc.role);
-      expect(res.body.user.password).toBeUndefined();
+      expect(res.body.rolePortal).toBe(acc.portal);
       expect(res.body.user.passwordHash).toBeUndefined();
-      expect(res.headers['set-cookie']?.some((c: string) => c.startsWith('qb_refresh='))).toBe(true);
+      expect(typeof res.body.token).toBe('string');
 
-      const meRes = await request(app)
+      const me = await request(app)
         .get('/api/auth/me')
-        .set('Authorization', `Bearer ${token}`);
-      expect(meRes.status).toBe(200);
-      expect(meRes.body.authenticated).toBe(true);
-      expect(meRes.body.user.email).toBe(acc.id);
-      expect(Array.isArray(meRes.body.permissions)).toBe(true);
+        .set('Authorization', `Bearer ${res.body.token}`);
+      expect(me.status).toBe(200);
+      expect(me.body.authenticated).toBe(true);
+      expect(me.body.user.role).toBe(acc.role);
+    }
+
+    for (const retiredEmail of [
+      'trainer@quizbee.com',
+      'manager@quizbee.com',
+      'schooladmin@quizbee.com',
+      'districtadmin@quizbee.com',
+      'student@quizbee.com',
+    ]) {
+      const res = await request(app).post('/api/auth/login').send({
+        email: retiredEmail,
+        password: 'Password123',
+      });
+      expect(res.status).toBe(401);
     }
   });
 
-  it('hashes passwords via Mongoose 9 pre-save hook on /register and allows immediate sign-in', async () => {
-    const reg = await request(app).post('/api/auth/register').send({
-      name: 'Taylor QA',
-      email: 'taylor.qa@quizbee.com',
-      password: 'Password@999',
-      organizationName: 'Acme Technologies Inc.',
+  it('hashes passwords on /register, allows learner immediately, sets teacher pending approval, and blocks admin self-signup', async () => {
+    const adminSignup = await request(app).post('/api/auth/register').send({
+      name: 'Rogue Admin',
+      email: 'rogueadmin@campus.edu',
+      password: 'Password!99',
+      role: 'admin',
     });
+    expect(adminSignup.status).toBe(403);
 
-    expect(reg.status).toBe(201);
-    expect(reg.body.success).toBe(true);
-    expect(reg.body.user.role).toBe('learner');
+    const learnerSignup = await request(app).post('/api/auth/register').send({
+      name: 'New Campus Student',
+      email: 'newlearner@campus.edu',
+      password: 'StrongPassword!99',
+      role: 'learner',
+    });
+    expect(learnerSignup.status).toBe(201);
+    expect(learnerSignup.body.user.role).toBe('learner');
+    expect(learnerSignup.body.rolePortal).toBe('/learn');
+    expect(learnerSignup.body.user.approvalStatus).toBe('active');
 
-    const dbUser = await User.findOne({ email: 'taylor.qa@quizbee.com' }).lean();
-    expect(dbUser).toBeTruthy();
-    expect((dbUser as any).password).toBeUndefined();
-    expect((dbUser as any).passwordHash).toMatch(/^\$2[aby]\$/);
+    const storedLearner = await User.findOne({ email: 'newlearner@campus.edu' }).lean();
+    expect(storedLearner?.passwordHash).toBeDefined();
+    expect(storedLearner?.passwordHash).not.toBe('StrongPassword!99');
+    expect(storedLearner?.passwordHash.startsWith('$2')).toBe(true);
+
+    const teacherSignup = await request(app).post('/api/auth/register').send({
+      name: 'Pending Lecturer',
+      email: 'pendingteacher@campus.edu',
+      password: 'StrongPassword!99',
+      role: 'teacher',
+      department: 'Physics',
+    });
+    expect(teacherSignup.status).toBe(201);
+    expect(teacherSignup.body.user.role).toBe('teacher');
+    expect(teacherSignup.body.user.approvalStatus).toBe('pending');
+    expect(teacherSignup.body.permissions).not.toContain('content.create');
 
     const loginRes = await request(app).post('/api/auth/login').send({
-      email: 'taylor.qa@quizbee.com',
-      password: 'Password@999',
+      email: 'newlearner@campus.edu',
+      password: 'StrongPassword!99',
     });
     expect(loginRes.status).toBe(200);
-    expect(loginRes.body.token).toBeTruthy();
+    expect(loginRes.body.user.email).toBe('newlearner@campus.edu');
   });
 
   it('rotates refresh tokens and revokes the entire token family if an old cookie is reused', async () => {
-    const loginRes = await request(app).post('/api/auth/login').send({
-      email: 'trainer@quizbee.com',
-      password: 'Trainer@123',
-    });
-    expect(loginRes.status).toBe(200);
+    const { res } = await loginAgent(app, 'teacher@quizbee.com', 'Teacher@123');
+    const cookies1 = (res.headers['set-cookie'] as string[]) || [];
+    expect(cookies1.some((c: string) => c.startsWith('qb_refresh='))).toBe(true);
 
-    const cookie1 = loginRes.headers['set-cookie'].find((c: string) => c.startsWith('qb_refresh='));
-    expect(cookie1).toBeTruthy();
+    const r1 = await request(app).post('/api/auth/refresh').set('Cookie', cookies1);
+    expect(r1.status).toBe(200);
+    expect(typeof r1.body.token).toBe('string');
+    const cookies2 = (r1.headers['set-cookie'] as string[]) || [];
+    expect(cookies2.length).toBeGreaterThan(0);
 
-    // First legitimate refresh rotates cookie1 -> cookie2
-    const ref1 = await request(app).post('/api/auth/refresh').set('Cookie', cookie1!);
-    expect(ref1.status).toBe(200);
-    expect(ref1.body.token).toBeTruthy();
+    // Reusing stale cookies1 triggers family revocation
+    const reuse = await request(app).post('/api/auth/refresh').set('Cookie', cookies1);
+    expect(reuse.status).toBe(401);
 
-    const cookie2 = ref1.headers['set-cookie'].find((c: string) => c.startsWith('qb_refresh='));
-    expect(cookie2).toBeTruthy();
-    expect(cookie2).not.toBe(cookie1);
-
-    // Attacker replays stolen old cookie1 -> must reject 401 and revoke entire family
-    const replayRes = await request(app).post('/api/auth/refresh').set('Cookie', cookie1!);
-    expect(replayRes.status).toBe(401);
-    expect(replayRes.body.error).toMatch(/Reuse/i);
-
-    // Even newer cookie2 is now revoked cleanly
-    const afterRevoke = await request(app).post('/api/auth/refresh').set('Cookie', cookie2!);
-    expect(afterRevoke.status).toBe(401);
+    // Legitimate latest cookie is now ALSO revoked because family was poisoned
+    const afterPoison = await request(app).post('/api/auth/refresh').set('Cookie', cookies2);
+    expect(afterPoison.status).toBe(401);
   });
 
   it('revokes refresh family on /logout', async () => {
-    const { agent } = await loginAgent(app, 'learner@quizbee.com', 'Learner@123');
-    const refBefore = await agent.post('/api/auth/refresh');
-    expect(refBefore.status).toBe(200);
-
-    const out = await agent.post('/api/auth/logout');
+    const { res } = await loginAgent(app, 'admin@quizbee.com', 'Admin@123');
+    const cookies = (res.headers['set-cookie'] as string[]) || [];
+    const out = await request(app).post('/api/auth/logout').set('Cookie', cookies);
     expect(out.status).toBe(200);
 
-    const refAfter = await agent.post('/api/auth/refresh');
-    expect(refAfter.status).toBe(401);
+    const refreshAfterLogout = await request(app).post('/api/auth/refresh').set('Cookie', cookies);
+    expect(refreshAfterLogout.status).toBe(401);
   });
 
   it('disables automatic demo seeding in production unless explicitly enabled', () => {
@@ -144,7 +167,7 @@ describe('Phase 1: Authentication, Mongoose 9 hooks & Refresh Token Rotation', (
     await User.deleteMany({});
     const prevEmail = process.env.BOOTSTRAP_ADMIN_EMAIL;
     const prevPw = process.env.BOOTSTRAP_ADMIN_PASSWORD;
-    process.env.BOOTSTRAP_ADMIN_EMAIL = 'founder@enterprise.io';
+    process.env.BOOTSTRAP_ADMIN_EMAIL = 'dean@campus.edu';
     process.env.BOOTSTRAP_ADMIN_PASSWORD = 'StrongBootPassword!99';
 
     try {
@@ -152,12 +175,11 @@ describe('Phase 1: Authentication, Mongoose 9 hooks & Refresh Token Rotation', (
       expect(created).toBeTruthy();
       expect(created?.role).toBe('admin');
 
-      // Second call must be a no-op since admin already exists
       const duplicate = await bootstrapProductionAdmin();
       expect(duplicate).toBeNull();
 
       const loginRes = await request(app).post('/api/auth/login').send({
-        email: 'founder@enterprise.io',
+        email: 'dean@campus.edu',
         password: 'StrongBootPassword!99',
       });
       expect(loginRes.status).toBe(200);

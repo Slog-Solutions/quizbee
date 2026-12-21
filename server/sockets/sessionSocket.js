@@ -6,8 +6,8 @@ import { userRepo } from '../repositories/userRepo.js';
 import { reportService } from '../services/reportService.js';
 import { gradeQuestionResponse } from '../grading/index.js';
 import { toPublicResource, toPublicParticipant } from '../serializers/resource.js';
-import { canAccess, resolveScope } from '../auth/rbac.js';
-import { hasPermission } from '../../shared/permissions.ts';
+import { canAccess, resolveScope, getUserPermissions } from '../auth/rbac.js';
+import { buildQuestionStartFields, buildPauseToggleFields } from '../../shared/sessionTimer.ts';
 
 const buildHostView = (session, resource) => ({
   ...session,
@@ -16,10 +16,16 @@ const buildHostView = (session, resource) => ({
 });
 
 const buildPlayerView = (session, resource, pid, accommodations = null) => {
+  const isCompleted = session.status === 'completed';
   const sanitizedParticipants = {};
   for (const [id, p] of Object.entries(session.participants || {})) {
-    sanitizedParticipants[id] =
-      id === pid ? p : toPublicParticipant(p, { includeAnswers: false });
+    const isFinishedSelf = Boolean(
+      id === pid && (isCompleted || (session.mode === 'async_assignment' && Boolean(p?.asyncSubmitted)))
+    );
+    sanitizedParticipants[id] = toPublicParticipant(p, {
+      includeAnswers: isFinishedSelf,
+      includeScore: isCompleted || isFinishedSelf,
+    });
   }
 
   return {
@@ -44,7 +50,12 @@ const verifyHostSocket = async (socket, session) => {
     return { ok: false, error: '403 Forbidden: Host clearance required' };
   }
   const dbUser = await userRepo.findByIdSafe(userId);
-  if (!dbUser || dbUser.status === 'Suspended' || !hasPermission(dbUser.role, 'session.host')) {
+  if (
+    !dbUser ||
+    dbUser.status === 'Suspended' ||
+    dbUser.approvalStatus === 'suspended' ||
+    !getUserPermissions(dbUser).includes('session.host')
+  ) {
     return { ok: false, error: '403 Forbidden: Host clearance required' };
   }
   const scope = await resolveScope(dbUser);
@@ -60,7 +71,7 @@ const evictHostSocket = (socket, code, message) => {
   socket.emit('session:error', { error: message });
 };
 
-async function broadcastSessionViews(io, session) {
+export async function broadcastSessionViews(io, session) {
   const code = session.joinCode;
   const resource = await resourceRepo.findById(session.resourceId);
 
@@ -190,12 +201,14 @@ export const initSessionSocket = (io) => {
         if (!session) return socket.emit('session:error', { error: 'Session not found' });
         if (!(await authorizeHostAction(socket, session))) return;
 
+        const resource = await resourceRepo.findById(session.resourceId);
         const updated = await sessionRepo.updateFields(code, {
           status: 'in_progress',
           currentQuestionIndex: 0,
           showQuestionAnswers: false,
           showLeaderboard: false,
-          startedAt: new Date().toISOString(),
+          startedAt: session.startedAt || new Date().toISOString(),
+          ...buildQuestionStartFields(session, resource?.questions?.[0]),
         });
         if (updated) await broadcastSessionViews(io, updated);
       })
@@ -232,6 +245,12 @@ export const initSessionSocket = (io) => {
             session.status === 'completed'
               ? '409 Conflict: Session has ended'
               : '409 Conflict: Session has not started yet',
+        });
+      }
+
+      if (session.isPaused) {
+        return socket.emit('session:error', {
+          error: '409 Conflict: Session is paused by instructor',
         });
       }
 
@@ -309,10 +328,10 @@ export const initSessionSocket = (io) => {
 
       socket.emit('answer:result', {
         questionId,
-        isCorrect: graded.correct,
-        credit: graded.credit,
-        pointsEarned: graded.pointsEarned,
+        recorded: true,
         needsManualGrading: graded.needsManualGrading,
+        answeredCount,
+        totalQuestions: questions.length || 1,
       });
 
       await broadcastSessionViews(io, updated);
@@ -357,12 +376,33 @@ export const initSessionSocket = (io) => {
         if (!(await authorizeHostAction(socket, session))) return;
 
         const nextIndex = session.status === 'waiting' ? 0 : (session.currentQuestionIndex || 0) + 1;
+        const resource = await resourceRepo.findById(session.resourceId);
         const updated = await sessionRepo.updateFields(code, {
           status: 'in_progress',
           currentQuestionIndex: nextIndex,
           showQuestionAnswers: false,
           showLeaderboard: false,
+          ...buildQuestionStartFields(session, resource?.questions?.[nextIndex]),
         });
+        if (updated) await broadcastSessionViews(io, updated);
+      })
+    );
+
+    socket.on(
+      'pause-session',
+      safeHandler(socket, 'pause-session', async ({ sessionCode, remainingSeconds } = {}) => {
+        const code = String(sessionCode || socket.sessionCode || '').toUpperCase().trim();
+        const session = await sessionRepo.findByCodeOrId(code);
+        if (!session) return socket.emit('session:error', { error: 'Session not found' });
+        if (!(await authorizeHostAction(socket, session))) return;
+        if (session.status !== 'in_progress') {
+          return socket.emit('session:error', { error: '409 Conflict: Session is not active' });
+        }
+
+        const resource = await resourceRepo.findById(session.resourceId);
+        const activeQ = resource?.questions?.[session.currentQuestionIndex || 0];
+        const updates = buildPauseToggleFields(session, activeQ, remainingSeconds);
+        const updated = await sessionRepo.updateFields(code, updates);
         if (updated) await broadcastSessionViews(io, updated);
       })
     );
@@ -377,6 +417,8 @@ export const initSessionSocket = (io) => {
 
         const updated = await sessionRepo.updateFields(code, {
           status: 'completed',
+          isPaused: false,
+          pausedAt: null,
           endedAt: new Date().toISOString(),
         });
         if (!updated) return;
@@ -384,6 +426,32 @@ export const initSessionSocket = (io) => {
         const report = await reportService.buildFromSession(updated);
         await broadcastSessionViews(io, updated);
         io.to(`session:${code}:host`).emit('session:ended', { report });
+      })
+    );
+
+    socket.on(
+      'player-activity',
+      safeHandler(socket, 'player-activity', async ({ sessionCode, playerToken, questionId, active = true } = {}) => {
+        const code = String(sessionCode || socket.sessionCode || '').toUpperCase().trim();
+        if (!code || !questionId) return;
+
+        if (playerToken && (!socket.playerAuth || socket.playerAuth.code !== code)) {
+          try {
+            socket.playerAuth = verifyPlayerToken(playerToken);
+          } catch {
+            return;
+          }
+        }
+
+        const pid = socket.playerAuth?.code === code ? socket.playerAuth.pid : null;
+        if (!pid) return;
+
+        io.to(`session:${code}:host`).emit('host:player-activity', {
+          sessionCode: code,
+          participantId: pid,
+          questionId: String(questionId),
+          active: Boolean(active),
+        });
       })
     );
   });

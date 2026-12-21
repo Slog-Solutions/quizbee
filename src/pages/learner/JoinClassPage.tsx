@@ -89,7 +89,7 @@ export const JoinClassPage: React.FC = () => {
 
       if (ok && data?.success && data.token && data.user) {
         applyAuthSession(data.token, data.user);
-        navigate('/student', { replace: true });
+        navigate('/learn/classes', { replace: true });
         return;
       }
       setSubmitError(data?.error || 'Could not enroll in class.');

@@ -6,26 +6,28 @@ import { Organization } from '../models/Organization.js';
 import { User } from '../models/User.js';
 import { Resource } from '../models/Resource.js';
 import { Course } from '../models/Course.js';
-import { Group } from '../models/Group.js';
 import { Session } from '../models/Session.js';
 import { Report } from '../models/Report.js';
 import { Assignment } from '../models/Assignment.js';
 
 /**
- * Idempotent v2 tenancy migration:
- * Ensures org_acme exists as a business Organization and backfills orgId on legacy corporate docs.
+ * Idempotent migration ensuring org_campus exists and backfilling orgId on campus docs.
  */
 export async function runMigrateV2() {
   await Organization.updateOne(
-    { id: 'org_acme' },
+    { id: 'org_campus' },
     {
       $setOnInsert: {
-        id: 'org_acme',
-        name: 'Acme Technologies Inc.',
-        type: 'business',
-        plan: 'enterprise',
-        domain: 'acmecloud.internal',
-        settings: { allowPublicJoining: true },
+        id: 'org_campus',
+        name: 'Oakridge College & High School',
+        type: 'college',
+        domain: 'oakridge.edu',
+        settings: {
+          academicTerm: '2026-2027',
+          brandColor: '#FF319F',
+          allowSelfRegistration: true,
+          requireTeacherApproval: true,
+        },
       },
     },
     { upsert: true }
@@ -34,34 +36,30 @@ export async function runMigrateV2() {
   await Promise.all([
     User.updateMany(
       { $or: [{ orgId: { $exists: false } }, { orgId: null }, { orgId: '' }] },
-      [{ $set: { orgId: { $ifNull: ['$organizationId', 'org_acme'] } } }],
+      [{ $set: { orgId: { $ifNull: ['$organizationId', 'org_campus'] } } }],
       { updatePipeline: true }
     ),
     Resource.updateMany(
       { $or: [{ orgId: { $exists: false } }, { orgId: null }] },
-      [{ $set: { orgId: { $ifNull: ['$organizationId', 'org_acme'] } } }],
+      [{ $set: { orgId: { $ifNull: ['$organizationId', 'org_campus'] } } }],
       { updatePipeline: true }
     ),
     Course.updateMany(
       { $or: [{ orgId: { $exists: false } }, { orgId: null }] },
-      [{ $set: { orgId: { $ifNull: ['$organizationId', 'org_acme'] } } }],
+      [{ $set: { orgId: { $ifNull: ['$organizationId', 'org_campus'] } } }],
       { updatePipeline: true }
-    ),
-    Group.updateMany(
-      { $or: [{ orgId: { $exists: false } }, { orgId: null }] },
-      { $set: { orgId: 'org_acme' } }
     ),
     Session.updateMany(
       { $or: [{ orgId: { $exists: false } }, { orgId: null }] },
-      { $set: { orgId: 'org_acme' } }
+      { $set: { orgId: 'org_campus' } }
     ),
     Report.updateMany(
       { $or: [{ orgId: { $exists: false } }, { orgId: null }] },
-      { $set: { orgId: 'org_acme' } }
+      { $set: { orgId: 'org_campus' } }
     ),
     Assignment.updateMany(
       { $or: [{ orgId: { $exists: false } }, { orgId: null }] },
-      { $set: { orgId: 'org_acme' } }
+      { $set: { orgId: 'org_campus' } }
     ),
   ]);
 }

@@ -1,5 +1,9 @@
 import type { UserRole, OrganizationType } from '../../shared/roles';
-export type { UserRole, CorporateRole, EducationRole, OrganizationType } from '../../shared/roles';
+import type { TeacherRights } from '../../shared/permissions';
+import type { OrgSubscription, PlanId } from '../../shared/plans';
+export type { UserRole, OrganizationType } from '../../shared/roles';
+export type { TeacherRights } from '../../shared/permissions';
+export type { OrgSubscription, PlanId } from '../../shared/plans';
 
 export interface User {
   id: string;
@@ -9,16 +13,18 @@ export interface User {
   username?: string;
   avatar: string;
   role: UserRole;
+  approvalStatus?: 'pending' | 'active' | 'suspended';
+  teacherRights?: TeacherRights;
   orgId?: string;
   organizationId: string;
   organizationName: string;
   organizationType?: OrganizationType;
-  schoolIds?: string[];
-  districtId?: string | null;
   gradeLevel?: string;
   isMinor?: boolean;
+  hasUsedFreePlan?: boolean;
   department?: string;
   jobTitle?: string;
+  status?: string;
   permissions?: string[];
 }
 
@@ -26,11 +32,16 @@ export interface Organization {
   id: string;
   name: string;
   type: OrganizationType;
-  parentOrgId?: string | null;
-  plan?: string;
   domain?: string;
   city?: string;
   state?: string;
+  settings?: {
+    academicTerm?: string;
+    brandColor?: string;
+    allowSelfRegistration?: boolean;
+    requireTeacherApproval?: boolean;
+  };
+  subscription?: OrgSubscription;
 }
 
 export interface ClassItem {
@@ -41,8 +52,6 @@ export interface ClassItem {
   ownerId: string;
   ownerName: string;
   coTeacherIds: string[];
-  schoolId?: string;
-  districtId?: string;
   orgId?: string;
   joinCode: string;
   color: string;
@@ -55,6 +64,54 @@ export interface ClassItem {
   }[];
   source: string;
   archived: boolean;
+}
+
+export interface AssignmentItem {
+  id: string;
+  resourceId: string;
+  resourceTitle: string;
+  resourceType: ResourceType | string;
+  assignedById: string;
+  assignedByName: string;
+  department: string;
+  orgId?: string;
+  classId?: string;
+  className?: string;
+  courseId?: string;
+  assigneeId: string;
+  assigneeName: string;
+  assigneeEmail?: string;
+  dueDate: string;
+  mandatory: boolean;
+  passingScorePercent?: number;
+  status: 'pending' | 'in_progress' | 'completed' | 'overdue';
+  scorePercent: number;
+  completedAt?: string;
+}
+
+export interface AttemptItem {
+  id: string;
+  sessionId?: string;
+  joinCode?: string;
+  assignmentId?: string;
+  courseId?: string;
+  classId?: string;
+  resourceId: string;
+  resourceTitle?: string;
+  participantId: string;
+  userId?: string;
+  name: string;
+  email?: string;
+  score: number;
+  accuracyPercent: number;
+  answers?: Record<string, any>;
+  manualGrades?: Record<string, any>;
+  needsManualGrading?: boolean;
+  gradedById?: string;
+  gradedAt?: string;
+  status: 'in_progress' | 'completed';
+  completedAt?: string;
+  createdAt?: string;
 }
 
 export interface StandardItem {
@@ -122,8 +179,8 @@ export interface QuestionOption {
   id: string;
   text: string;
   isCorrect?: boolean;
-  matchTarget?: string; // Legacy matching questions
-  category?: string; // Legacy categorize questions
+  matchTarget?: string;
+  category?: string;
 }
 
 export interface Question {
@@ -133,17 +190,16 @@ export interface Question {
   options: QuestionOption[];
   explanation?: string;
   points: number;
-  timeLimitSeconds: number; // 0 for unlimited
+  timeLimitSeconds: number;
   timeLimitSec?: number;
   mediaUrl?: string;
   media?: QuestionMedia;
   mediaType?: 'image' | 'video' | 'audio';
-  slideContent?: string; // Markdown/HTML content for slide blocks
+  slideContent?: string;
   standards?: string[];
   rubric?: string;
   config?: Record<string, any>;
   answerKey?: any;
-  // Server-projected public fields for scrambled interactive types
   matchTargets?: string[];
   categories?: string[];
 }
@@ -157,8 +213,7 @@ export interface Resource {
   ownerName: string;
   organizationId: string;
   orgId?: string;
-  schoolId?: string;
-  districtId?: string;
+  classId?: string;
   visibility?: ResourceVisibility;
   status: 'draft' | 'published';
   tags: string[];
@@ -185,8 +240,17 @@ export interface CourseModule {
   resourceId: string;
   resourceType: ResourceType;
   order: number;
-  minScoreToUnlock?: number; // e.g. 80% to unlock next
+  minScoreToUnlock?: number;
   estimatedMinutes: number;
+}
+
+export interface CourseModuleProgress {
+  moduleId: string;
+  resourceId: string;
+  unlocked: boolean;
+  completed: boolean;
+  attempted: boolean;
+  bestScore: number;
 }
 
 export interface Course {
@@ -195,29 +259,18 @@ export interface Course {
   description: string;
   coverImage: string;
   organizationId: string;
+  orgId?: string;
+  classId?: string;
+  ownerId?: string;
+  ownerName?: string;
   modules: CourseModule[];
-  targetDepartments: string[];
+  subjects?: string[];
   status: 'draft' | 'published';
   createdAt: string;
   updatedAt: string;
-}
-
-export interface Group {
-  id: string;
-  name: string;
-  code: string;
-  department: string;
-  description: string;
-  color: string;
-  memberCount: number;
-  members: {
-    id: string;
-    name: string;
-    email: string;
-    role: string;
-    joinedAt: string;
-  }[];
-  createdAt: string;
+  moduleProgress?: CourseModuleProgress[];
+  completedModules?: number;
+  progressPercent?: number;
 }
 
 export type { SessionMode, GameMode } from '../../shared/gameModes';
@@ -240,10 +293,12 @@ export interface ParticipantState {
     textAnswer?: string;
     isCorrect: boolean;
     pointsEarned: number;
+    needsManualGrading?: boolean;
     timeSpentSeconds: number;
   }>;
   isFinished: boolean;
   ready: boolean;
+  answeredCount?: number;
 }
 
 export interface Session {
@@ -254,9 +309,16 @@ export interface Session {
   resourceType: ResourceType;
   hostId: string;
   hostName: string;
+  classId?: string;
   mode: SessionMode;
+  selfPlay?: boolean;
+  assignmentId?: string;
   status: 'waiting' | 'in_progress' | 'completed';
   currentQuestionIndex: number;
+  isPaused?: boolean;
+  pausedAt?: string | null;
+  questionStartedAt?: string | null;
+  remainingSecondsOnPause?: number | null;
   showQuestionAnswers: boolean;
   showLeaderboard: boolean;
   participants: Record<string, ParticipantState>;
@@ -302,56 +364,4 @@ export interface Report {
     averageTimeSeconds: number;
     distractorCounts: Record<string, number>;
   }[];
-}
-
-export interface RoleplayScenario {
-  id: string;
-  title: string;
-  category: 'sales' | 'leadership' | 'support' | 'compliance';
-  description: string;
-  personaName: string;
-  personaRole: string;
-  personaAvatar: string;
-  scenarioContext: string;
-  evaluationRubric: {
-    criteria: string;
-    weight: number;
-    description: string;
-  }[];
-  initialMessage: string;
-}
-
-export interface Article {
-  slug: string;
-  title: string;
-  category: string;
-  summary: string;
-  readTime: string;
-  publishedDate: string;
-  author: {
-    name: string;
-    role: string;
-    avatar: string;
-  };
-  coverImage: string;
-  content: string[];
-  tags: string[];
-}
-
-export interface Webinar {
-  slug: string;
-  title: string;
-  category: string;
-  description: string;
-  date: string;
-  duration: string;
-  speaker: {
-    name: string;
-    title: string;
-    company: string;
-    avatar: string;
-  };
-  status: 'upcoming' | 'on_demand';
-  videoUrl?: string;
-  keyTakeaways: string[];
 }

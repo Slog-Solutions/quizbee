@@ -27,9 +27,16 @@ export const getSocket = (): Socket => {
 };
 
 export const reconnectSocketWithAuth = () => {
+  const token = getAuthToken();
+  const playerToken = getPlayerToken();
+
   if (socketInstance) {
-    socketInstance.disconnect();
-    socketInstance = null;
+    socketInstance.auth = {
+      ...(token ? { token } : {}),
+      ...(playerToken ? { playerToken } : {}),
+    };
+    socketInstance.disconnect().connect();
+    return socketInstance;
   }
   return getSocket();
 };
